@@ -1,8 +1,8 @@
 ---
 name: qz-analyst
 display_name: QualiZeal Analyst
-description: Harness stage "requirements". Turns the work item into stories and testable acceptance criteria. Model is set by the router (tier S).
-model: auto
+description: Harness stage "requirements". Turns the work item into stories and testable acceptance criteria. Model is set by the router (tier M).
+model: claude-sonnet-4.6
 tools: ["read", "write", "shell"]
 permissions:
   rules:

@@ -1,0 +1,44 @@
+{"ts":"2026-10-15T19:11:39.677Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"run.started","workItem":"work-items/WI-201-company-assistant.md","requester":"Delivery manager"}
+{"ts":"2026-10-15T19:11:39.751Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"readiness","seq":1,"status":"done","model":null}
+{"ts":"2026-10-15T19:11:40.695Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"integrity.manifest.refreshed","reason":"routed agents generated","ok":true}
+{"ts":"2026-10-15T19:11:40.736Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"route","seq":2,"status":"done","model":null}
+{"ts":"2026-10-15T19:11:41.621Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"requirements","seq":3,"status":"done","model":"claude-sonnet-4.6"}
+{"ts":"2026-10-15T19:11:41.660Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"model.stage.done","stage":"requirements","model":"claude-sonnet-4.6","turns":0}
+{"ts":"2026-10-15T19:11:42.441Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"gate.approved","gate":"G1","by":"Tech Lead"}
+{"ts":"2026-10-15T19:11:42.505Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"gate-G1","seq":4,"status":"approved","model":null}
+{"ts":"2026-10-15T19:11:43.459Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"design","seq":5,"status":"done","model":"claude-opus-4.6"}
+{"ts":"2026-10-15T19:11:43.488Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"model.stage.done","stage":"design","model":"claude-opus-4.6","turns":0}
+{"ts":"2026-10-15T19:11:43.987Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"stage.start","stage":"test-design","mode":"command"}
+{"ts":"2026-10-15T19:11:45.216Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"test-design","seq":6,"status":"done","model":null}
+{"ts":"2026-10-15T19:11:46.124Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"build","seq":7,"status":"done","model":"claude-sonnet-4.6"}
+{"ts":"2026-10-15T19:11:46.160Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"model.stage.done","stage":"build","model":"claude-sonnet-4.6","turns":0}
+{"ts":"2026-10-15T19:11:46.446Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"Start-Sleep -Seconds 90"}
+{"ts":"2026-10-15T19:11:46.863Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"stage.start","stage":"checks","mode":"command"}
+{"ts":"2026-10-15T19:11:48.957Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"checks","seq":8,"status":"done","model":null}
+{"ts":"2026-10-15T19:11:49.558Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"stage.start","stage":"test-scripts","mode":"command"}
+{"ts":"2026-10-15T19:11:52.138Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"test-scripts","seq":9,"status":"done","model":null}
+{"ts":"2026-10-15T19:11:53.110Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"test-finish","seq":10,"status":"done","model":"claude-sonnet-4.6"}
+{"ts":"2026-10-15T19:11:53.138Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"model.stage.done","stage":"test-finish","model":"claude-sonnet-4.6","turns":0}
+{"ts":"2026-10-15T19:11:53.823Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"stage.start","stage":"test-run","mode":"command"}
+{"ts":"2026-10-15T19:12:02.736Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"Start-Sleep -Seconds 60"}
+{"ts":"2026-10-15T19:12:24.207Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"test-run","seq":11,"status":"done","model":null}
+{"ts":"2026-10-15T19:12:24.834Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"review","seq":12,"status":"done","model":"claude-sonnet-4.6"}
+{"ts":"2026-10-15T19:12:24.861Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"model.stage.done","stage":"review","model":"claude-sonnet-4.6","turns":0}
+{"ts":"2026-10-15T19:12:25.313Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"stage.start","stage":"compliance","mode":"command"}
+{"ts":"2026-10-15T19:12:29.743Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"compliance","seq":13,"status":"done","model":null}
+{"ts":"2026-10-15T19:12:30.384Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"gate.approved","gate":"G2","by":"Engineering Lead"}
+{"ts":"2026-10-15T19:12:30.439Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"gate-G2","seq":14,"status":"approved","model":null}
+{"ts":"2026-10-15T19:12:30.932Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"stage.start","stage":"handoff","mode":"command"}
+{"ts":"2026-10-15T19:12:31.089Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"handoff","stage":"handoff","seq":15,"status":"done","model":null}
+{"ts":"2026-10-15T19:12:35.631Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"Start-Sleep -Seconds 30; Get-Process node -ErrorAction SilentlyContinue | Select-Object Id,StartTime; Get-ChildItem results -Directory | Sort-Object LastWriteTi"}
+{"ts":"2026-10-15T19:12:51.878Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"Start-Sleep -Seconds 20"}
+{"ts":"2026-10-15T19:13:12.604Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"delete_file","target":""}
+{"ts":"2026-10-15T19:13:13.234Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"delete_file","target":""}
+{"ts":"2026-10-15T19:20:50.662Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"prompt.submitted","chars":82}
+{"ts":"2026-10-15T19:21:00.859Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force"}
+{"ts":"2026-10-15T19:21:24.686Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"Get-ExecutionPolicy -List | Out-String -Width 200"}
+{"ts":"2026-10-15T19:21:35.005Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"agent.turn.ended"}
+{"ts":"2026-10-15T19:25:52.149Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"prompt.submitted","chars":129}
+{"ts":"2026-10-15T19:26:08.528Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"[Environment]::SetEnvironmentVariable(\"Path\", [Environment]::GetEnvironmentVariable(\"Path\",\"User\") + \";$env:USERPROFILE\\.bun\\bin\", \"User\")"}
+{"ts":"2026-10-15T19:26:24.049Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"tool.used","tool":"execute_pwsh","target":"[Environment]::GetEnvironmentVariable(\"Path\",\"User\") -split ';' | Where-Object { $_ -like '*\\.bun\\bin' }"}
+{"ts":"2026-10-15T19:26:36.634Z","traceId":"WI-201:6d6d80d3","run":"WI-201-202610151911","event":"agent.turn.ended"}

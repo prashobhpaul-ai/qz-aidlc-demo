@@ -1,0 +1,19 @@
+{
+  "traceId": "WI-201:6d6d80d3",
+  "run": "WI-201-202610151911",
+  "workItem": "work-items/WI-201-company-assistant.md",
+  "stage": "gate-G1",
+  "seq": 4,
+  "at": "2026-10-15T19:11:42.469Z",
+  "mode": "human",
+  "model": null,
+  "tier": null,
+  "status": "approved",
+  "summary": "G1 plan approved approved by Tech Lead (requester Delivery manager, agent qz-agent: three identities).",
+  "inputs": [],
+  "outputs": [],
+  "checks": [],
+  "next": "design",
+  "openPoints": [],
+  "by": "Tech Lead"
+}

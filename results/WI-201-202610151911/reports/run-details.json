@@ -1,0 +1,104 @@
+{
+  "runId": "run-2026-10-15T19-12-24-082Z",
+  "tests": [
+    {
+      "title": "WI-201 | Assistant - AC1 answers a known question with sources @smoke",
+      "file": "api/chat.api.spec.ts",
+      "line": 6,
+      "project": "api",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 211,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC2 unknown topic is answered honestly @regression",
+      "file": "api/chat.api.spec.ts",
+      "line": 14,
+      "project": "api",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 42,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC3 rejects a one-character question @regression",
+      "file": "api/chat.api.spec.ts",
+      "line": 20,
+      "project": "api",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 31,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC7 transcript records voice turns @regression",
+      "file": "api/chat.api.spec.ts",
+      "line": 26,
+      "project": "api",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 35,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC1 typed question shows an answer with sources @uiSmoke",
+      "file": "ui/assistant.ui.spec.ts",
+      "line": 5,
+      "project": "ui",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 5724,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC2 unknown question shows the honest reply without sources @uiRegression",
+      "file": "ui/assistant.ui.spec.ts",
+      "line": 11,
+      "project": "ui",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 4201,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC4 reply is handed to speech synthesis and Stop silences it @uiRegression",
+      "file": "ui/assistant.ui.spec.ts",
+      "line": 17,
+      "project": "ui",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 1967,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC5 a spoken question is submitted and the reply is spoken back @uiRegression",
+      "file": "ui/assistant.ui.spec.ts",
+      "line": 25,
+      "project": "ui",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 1538,
+      "attachments": []
+    },
+    {
+      "title": "WI-201 | Assistant - AC6 microphone state matches browser support @uiRegression",
+      "file": "ui/assistant.ui.spec.ts",
+      "line": 31,
+      "project": "ui",
+      "xrayKey": "WI-201",
+      "status": "passed",
+      "retries": 0,
+      "durationMs": 1371,
+      "attachments": []
+    }
+  ]
+}

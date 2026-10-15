@@ -90,3 +90,7 @@ aidlc/diagnostics/
 
 # QualiZeal demo
 apps/defect-intake/data/
+apps/*/node_modules/
+apps/*/test-results/
+apps/*/playwright-report/
+observability/active-run.json

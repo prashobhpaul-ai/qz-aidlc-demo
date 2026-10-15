@@ -1,0 +1,152 @@
+{
+  "workItem": "WI-201",
+  "generatedAt": "2026-10-15T15:28:53.358Z",
+  "suites": [
+    {
+      "id": "WI-201-smoke",
+      "name": "WI-201 smoke",
+      "kind": "smoke",
+      "purpose": "Fast confidence after every deploy: P1 cases for this work item plus related smoke tests the suite already has.",
+      "members": [
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P1",
+          "why": "related (2 shared words)"
+        }
+      ],
+      "tags": [
+        "@smoke"
+      ],
+      "grep": "WI-201",
+      "command": "npx playwright test --grep \"WI-201\"",
+      "estimatedMinutes": 0.3,
+      "budgetMinutes": 15,
+      "overBudget": false,
+      "ciParameters": {
+        "BASE_URL": "http://localhost:3200",
+        "GREP": "WI-201",
+        "PROJECTS": ""
+      }
+    },
+    {
+      "id": "WI-201-regression",
+      "name": "WI-201 regression",
+      "kind": "regression",
+      "purpose": "Everything approved for this work item plus every related existing test.",
+      "members": [
+        {
+          "ref": "TC-WI-201-002",
+          "source": "new",
+          "level": "api",
+          "priority": "P2",
+          "why": "approved case"
+        },
+        {
+          "ref": "TC-WI-201-007",
+          "source": "new",
+          "level": "api",
+          "priority": "P3",
+          "why": "approved case"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P1",
+          "why": "related (2 shared words)"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P3",
+          "why": "related (2 shared words)"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P3",
+          "why": "related (2 shared words)"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P3",
+          "why": "related (4 shared words)"
+        }
+      ],
+      "project": "api",
+      "grep": "The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat |The last 50 turns are returned with time, question, whether it was answered and |WI-201",
+      "command": "npx playwright test --project=api --grep \"The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat |The last 50 turns are returned with time, question, whether it was answered and \" && npx playwright test --grep \"WI-201\"",
+      "estimatedMinutes": 1.8,
+      "ciParameters": {
+        "BASE_URL": "http://localhost:3200",
+        "GREP": "The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat |The last 50 turns are returned with time, question, whether it was answered and |WI-201",
+        "PROJECTS": "api"
+      }
+    },
+    {
+      "id": "WI-201-risk",
+      "name": "WI-201 risk",
+      "kind": "risk",
+      "purpose": "Highest-risk tests first (risk score from the test basis and failure history); run first when time is short.",
+      "members": [
+        {
+          "ref": "TC-WI-201-002",
+          "source": "new",
+          "level": "api",
+          "priority": "P2",
+          "why": "risk 5"
+        },
+        {
+          "ref": "TC-WI-201-007",
+          "source": "new",
+          "level": "api",
+          "priority": "P3",
+          "why": "risk 4"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P1",
+          "why": "related (2 shared words)"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P3",
+          "why": "related (2 shared words)"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P3",
+          "why": "related (2 shared words)"
+        },
+        {
+          "ref": "WI-201",
+          "source": "existing",
+          "level": "api",
+          "priority": "P3",
+          "why": "related (4 shared words)"
+        }
+      ],
+      "project": "api",
+      "grep": "The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat |The last 50 turns are returned with time, question, whether it was answered and |WI-201",
+      "command": "npx playwright test --project=api --grep \"The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat |The last 50 turns are returned with time, question, whether it was answered and \" && npx playwright test --grep \"WI-201\"",
+      "estimatedMinutes": 1.8,
+      "ciParameters": {
+        "BASE_URL": "http://localhost:3200",
+        "GREP": "The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat |The last 50 turns are returned with time, question, whether it was answered and |WI-201",
+        "PROJECTS": "api"
+      }
+    }
+  ]
+}

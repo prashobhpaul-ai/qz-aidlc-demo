@@ -1,0 +1,84 @@
+{
+  "$comment": "Defect Intake team profile for the qz-test-automation plugin. Installed at .kiro/qz-demo/qz-ta-profile.json and deep-merged over the plugin defaults.",
+  "team": "qz-demo",
+  "xray": { "keyPattern": "QZD-\\d+", "project": "QZD" },
+  "tags": {
+    "api": { "smoke": "@smoke", "regression": "@regression" },
+    "ui": { "smoke": "@uiSmoke", "regression": "@uiRegression" },
+    "default": { "smoke": "@smoke", "regression": "@regression" },
+    "byType": {}
+  },
+  "projects": { "api": "api", "ui": "ui" },
+  "environments": ["local", "qa"],
+  "workspace": {
+    "repos": [
+      { "name": "defect-intake", "path": "apps/defect-intake", "required": true }
+    ]
+  },
+  "suite": {
+    "repo": "apps/defect-intake",
+    "testGlobs": ["e2e/**/*.spec.ts"],
+    "fixtureGlobs": ["e2e/fixtures/**"],
+    "pageObjectGlobs": ["e2e/pages/**"],
+    "flowGlobs": [],
+    "serviceGlobs": ["e2e/services/**"],
+    "requestObjectGlobs": [],
+    "enumGlobs": ["e2e/constants/**"]
+  },
+  "risk": {
+    "keywordAreas": [
+      { "pattern": "\\b(sla|breach|overdue|escalat|critical|s1)\\w*", "area": "service levels and escalation", "likelihood": 2, "impact": 3 },
+      { "pattern": "\\b(auth|login|permission|role|token|password|personal data|access control)\\w*", "area": "security and access", "likelihood": 2, "impact": 3 },
+      { "pattern": "\\b(integration|downstream|third[- ]party|external|interface)\\b", "area": "integration", "likelihood": 3, "impact": 2 }
+    ]
+  },
+  "design": {
+    "apiFirstPattern": "\\b(breach|sla|overdue|filter|sort|count|status)\\w*",
+    "authChecks": []
+  },
+  "enrich": {
+    "uiLoginPrecondition": "The Defect Intake app is running locally (npm start in apps/defect-intake) with the seed data loaded",
+    "environmentPrecondition": "Environment local or qa; never production",
+    "cleanupText": "Reset the data file with npm run reset-data after the run, even when an assertion fails"
+  },
+  "run": {
+    "command": "npx playwright test{project} --grep \"{grep}\"",
+    "ciParameters": { "BASE_URL": "http://localhost:3000" }
+  },
+  "scaffold": {
+    "titleFormat": "{key} | {domain} - {title} {tags}",
+    "domain": "Defect Intake",
+    "api": {
+      "dir": "e2e/tests/api",
+      "fileName": "{domainCamel}{wi}.api.spec.ts",
+      "testImport": "import { test, expect } from '@playwright/test';",
+      "extraImports": [],
+      "requestFixture": "request",
+      "invalidPayloadAsAny": true,
+      "validationStatus": 400
+    },
+    "ui": {
+      "dir": "e2e/tests/ui",
+      "fileName": "{domainCamel}{wi}.ui.spec.ts",
+      "testImport": "import { test, expect } from '../../fixtures/appFixtures';",
+      "defaultFixtures": ["defectsPage"]
+    },
+    "emitTeamTestPlan": false
+  },
+  "specLint": {
+    "titlePattern": "QZD-\\d+\\s*\\|",
+    "hardWaitPatterns": ["waitForTimeout("],
+    "importRules": [
+      { "files": ["**/tests/ui/**"], "mustImport": "fixtures/appFixtures", "mustNotImport": "from ['\"]@playwright/test['\"]", "message": "UI tests import test/expect from fixtures/appFixtures, never directly from @playwright/test" }
+    ],
+    "noLocatorsInSpecs": ["**/tests/ui/**"]
+  },
+  "data": {
+    "seed": 20261016,
+    "nameGenerators": { "email": "email", "^(first|last)?name$|reporter": "personName", "date": "date+30" }
+  },
+  "export": {
+    "xlsx": { "labels": { "xrayKey": "QZD key" } }
+  },
+  "report": { "brand": { "primary": "#0096FF", "accent": "#F53E5A", "ink": "#14213D", "background": "#F5F8FC", "font": "\"Segoe UI\", Inter, system-ui, Arial, sans-serif" } }
+}

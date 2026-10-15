@@ -4,9 +4,14 @@
   "description": "QualiZeal Assistant - a company chatbot that answers from local knowledge and talks back with browser speech. Built through the QualiZeal harness.",
   "private": true,
   "type": "commonjs",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test \"test/**/*.test.js\""
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1"
   }
 }

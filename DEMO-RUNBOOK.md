@@ -1,101 +1,76 @@
-# Demo runbook - requirement to working app, with the QualiZeal layer visible
+# Demo runbook: AI-DLC + the QualiZeal harness, one common demo
 
-About 15 minutes of screen time. Most steps cost **no Kiro credits** (deterministic commands). The live AI-DLC part is one stage, with a fallback.
+About 20 minutes. Works for an AI-DLC audience and for a harness audience: the first half shows a finished run (what the agents produced, with evidence), the second half shows one small increment live, cheaply. Everything except step 6 costs **no Kiro credits**.
 
 ## Before the call
 
 | When | Do this |
 |---|---|
-| Day before | Open the folder in Kiro IDE. Terminal: the three doctor commands from `README.md`. All green. |
-| Day before | One live `/aidlc` run up to the first approval gate (step 3 below). Note the credits used. |
-| Day before | Kiro settings: turn off telemetry/content sharing. Pick the strongest model your plan allows. |
-| 30 min before | `node demo/qzd102.js reset`. Start the app: `cd apps/defect-intake && npm start`. Open http://localhost:3000. Start a backup screen recording. |
+| Day before | Open the folder in Kiro IDE. Terminal: `bun .kiro/tools/aidlc.ts doctor`, `bun .kiro/tools/qz-platform-compliance.ts`, `cd apps/qz-assistant && npm test`. |
+| Day before | `node demo/reference-run.js --clean` (zero credits). Open `observability/WI-201-202610151528/summary.md`. |
+| Day before | Optional, one live stage: `node harness/run.js start work-items/WI-202-clear-conversation.md`, pick agent `qz-analyst`, run the requirements stage. Note the credits used. |
+| Day before | `/model` in Kiro: put the ids your plan offers into `harness/models.json` (tier S should be the cheapest one). Turn off telemetry. |
+| 30 min before | `cd apps/qz-assistant && npm start`, open http://localhost:3200 in **Chrome or Edge** (speech recognition), allow the microphone, turn the speakers on. Start a backup recording. |
 
 ## Run of show
 
-### 1. The answer to "how are you different from AWS?" (2 min)
+### 1. The frame (2 min)
 
-Open `LAYERS.md`.
+Open the deck's slide 1, then `harness/README.md`.
 
-> "The base is AWS's open-source AI-DLC, unchanged: 321 files. Everything QualiZeal adds sits in three plugins on top: guardrails and evidence, test engineering, and your team's own knowledge and brand. Remove them and you're back to stock AWS, byte for byte. We're not replacing AWS's method; we make it run safely in your team."
+> "AWS AI-DLC is the method. Our harness sits between the agents and your systems. Today one work item goes through it: a company assistant you can talk to, its test suite, its scripts, and the run that proves it."
 
-### 2. The app and the requirement (2 min)
+### 2. The work item and the readiness check (2 min)
 
-Show the running Defect Intake app (QualiZeal branding). Then open `.kiro/knowledge/qz-demo-shared/requirements/QZD-102-sla-breach-flags.md`.
+Open `work-items/WI-201-company-assistant.md`. Then the first handoff, `observability/WI-201-202610151528/handoffs/01-readiness.md`.
 
-> "The requirement is a local file. In a client setup it comes from Jira; here nothing leaves the laptop."
+Show the opposite: `node harness/run.js start work-items/WI-999-not-ready-example.md`. It is sent back with six reasons, and no agent time was spent.
 
-### 3. Live: AI-DLC takes the requirement (3 min, uses credits)
+### 3. Routing and credits (2 min)
 
-In Kiro chat:
+`observability/WI-201-202610151528/handoffs/02-route.md` and `credits.json`.
 
-```
-/aidlc --scope mvp Implement QZD-102 from .kiro/knowledge/qz-demo-shared/requirements/QZD-102-sla-breach-flags.md in apps/defect-intake
-```
+> "Eighteen complexity points, so this is a large item. Eight of thirteen stages are scripts. Five go to a model, and only design gets the big one. About eighteen credits estimated, against roughly a hundred and fifty on an all-model path. The router is a script; the choice of model is itself recorded."
 
-`mvp` runs 23 of the 33 stages (no operations stages) and includes the QualiZeal compliance gate and handoff. Let it ask its clarifying questions and reach the first approval gate. Approve in chat.
+### 4. The result: talk to the assistant (3 min)
 
-**If it is slow or the model rushes:** open `examples/QZD-102/reference/requirements.md` and `design.md` instead.
+In the browser: ask "What are the tool tiers?" with the microphone. It answers and speaks. Ask "What is the canteen menu on Friday?" It says it does not know. Press Stop talking mid-sentence.
 
-### 4. The guard (1 min, no credits)
+> "Answers come from local files, voice is the browser's own. No API key, nothing leaves the laptop."
 
-In the terminal:
+### 5. The evidence (4 min)
 
-```
-bun .kiro/tools/qz-platform-guard.ts --explain "git push origin main"
-bun .kiro/tools/qz-platform-guard.ts --explain "npm install express"
-bun .kiro/tools/qz-platform-guard.ts --explain "cat ~/.aws/credentials"
-```
+Walk `observability/WI-201-202610151528/handoffs/` top to bottom, one line each: requirements → **G1 by the Tech Lead** → design → test design (10 cases, 100 % coverage, questions the story never answered) → build → checks (format, lint, secrets, 21 unit tests, 95 % coverage, every AC traced) → scripts → test run (**9 end-to-end tests in a real browser, including voice**) → review → compliance → **G2 by the Engineering Lead** → handoff.
 
-> "Same rules run on every agent tool call, before it executes. The second one is a team rule: this app has no dependencies, so adding one is a person's decision. Every decision goes into a hash-chained audit log."
+Then `results/WI-201-202610151528/`: `test-design/test-cases.xlsx`, `test-design/dashboard.html`, `reports/test-run.md`, `reports/run-insights.md`.
 
-Optional live: ask the agent in chat to push the branch; it is refused with the rule id.
+Try the refusal: `node harness/run.js gate approve G2 --by "Delivery manager"` → separation of duties.
 
-### 5. Test engineering (3 min, no credits)
+### 6. Live increment (5 min, the only credits)
 
 ```
-bun .kiro/tools/qz-ta.ts pipeline .kiro/knowledge/qz-demo-shared/requirements/QZD-102-sla-breach-flags.md --repo apps/defect-intake --allow-open-questions --out-dir qz-ta-out
+node harness/run.js start work-items/WI-202-clear-conversation.md
 ```
 
-Open in order: `qz-ta-out/test-basis-questions.md` (it asks who may call the API, which the story never said), `qz-ta-out/test-cases.md` (15 cases by technique, each step bound to the existing suite where possible), `qz-ta-out/coverage.md` (every criterion covered), `qz-ta-out/dashboard.html`.
+Tier S: three model stages on the smallest model, estimate 8 credits. Follow `node harness/run.js next`: pick `qz-analyst` in Kiro and send the one-line brief it prints. When it finishes, approve G1 as someone else (`--by "Tech Lead"`), then `qz-developer` for build. Run `node harness/run.js stage checks` and watch it pass or send precise items back.
 
-> "This is our QE heritage as code. No model involved: same story, same cases, every time."
+Optional: ask the agent to push. The guard refuses with the rule id, and the refusal is in the audit chain.
 
-The same outputs are in `examples/QZD-102/test-automation/`.
+**Out of time or credits?** Stop after requirements; the point is made.
 
-### 6. The built feature (2 min, no credits)
+### 7. Close (1 min)
 
-```
-node demo/qzd102.js apply
-cd apps/defect-intake
-npm test          # 26 pass
-npm start
-```
+`node harness/run.js credits` and `observability/WI-201-202610151528/trace.jsonl`.
 
-Refresh the browser: "SLA breached · 8h over" and "Due soon" badges, red row edge, the "Response SLA" filter.
-
-### 7. The compliance gate (1 min, no credits)
-
-From the workspace root:
-
-```
-bun .kiro/tools/qz-platform-compliance.ts
-bun .kiro/tools/qz-platform-audit.ts verify
-```
-
-> "COMPLIANT 6/6: audit chain intact, framework unchanged, no policy hits in the diff, contracts valid, policy valid, doctor green. That's evidence, not a promise, and the same command runs in CI."
-
-### 8. Close (1 min)
-
-> "AWS's method, our engineering on top, your knowledge inside it. In your environment we'd connect Jira, Confluence and GitLab behind the same commands and run a pilot with one team."
+> "Two folders: every handoff and decision in one, every deliverable in the other, one trace id across both. The method is AWS's and open. The harness is what we build and run in your environment."
 
 ## If something goes wrong
 
 | Problem | Do this |
 |---|---|
-| `/aidlc` slow, wandering or out of credits | Switch to `examples/QZD-102/reference/` and keep going |
-| Hooks cannot find bun on Windows | Restart Kiro after installing bun so the PATH is picked up; the terminal commands still work |
-| App port busy | `set PORT=3100` (PowerShell: `$env:PORT=3100`) then `npm start` |
-| Anything else | Backup recording |
+| Agent slow, wandering, or wrong model on the plan | Stop it; the reference run already shows the full path. Say so. |
+| Microphone not available | Type the question; "Speak replies" still talks back. Chrome/Edge only for voice in. |
+| Hooks cannot find bun or node | Restart Kiro after installing; terminal commands still work. |
+| Credits out | Everything in steps 1–5 and 7 is zero credits. |
 
-After the demo: `node demo/qzd102.js reset` and delete `qz-ta-out/`.
+After: `node demo/reference-run.js --clean` resets observability/ and results/.

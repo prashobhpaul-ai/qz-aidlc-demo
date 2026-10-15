@@ -76,10 +76,14 @@ function stageRoute(s) {
   const p = plan(path.join(c.ROOT, s.workItem), s.workItem);
   c.writeJson(runPlanFile(s), p);
   generateAgents(p);
+  // The routed agent files are a deliberate change to .kiro/: refresh the framework integrity manifest so the
+  // compliance gate can tell these from tampering. Recorded in the handoff and the trace.
+  const integ = c.run('bun .kiro/tools/qz-platform-integrity.ts write', { quiet: true });
+  c.trace(s.runId, 'integrity.manifest.refreshed', { reason: 'routed agents generated', ok: integ.ok });
   c.handoff(s.runId, 'route', {
     mode: 'command', status: 'done',
     summary: `Complexity ${p.complexity.points} points -> tier ${p.complexity.tier} (${p.scope}). ${p.summary.commandStages} command stages, ${p.summary.modelStages} model stages, ${p.summary.skipped} skipped. Estimated ${p.summary.estimatedCredits} credits (all-model path about ${p.summary.allModelPathEstimate}).`,
-    inputs: [s.workItem, 'harness/models.json'], outputs: ['run-plan.json', '.kiro/agents/qz-*.md'], next: 'requirements',
+    inputs: [s.workItem, 'harness/models.json'], outputs: ['run-plan.json', '.kiro/agents/qz-*.md', '.kiro/qz-platform/integrity.json (refreshed)'], next: 'requirements',
   });
   setStage(s, 'route', 'done');
   say(`Tier ${p.complexity.tier} (${p.complexity.points} pts): ${p.complexity.signals.map((x) => `${x.id}=${x.points}`).join(', ')}`);
@@ -100,9 +104,12 @@ function generateAgents(p) {
 
 function appDir(s) { if (!s.app) fail('No app set for this run (start ... --app apps/<name>)'); return path.join(c.ROOT, s.app); }
 
+// Each app can carry its own test-automation profile (key format, folders, imports, tags).
+function profileArg(s) { const p = s.app && path.join(c.ROOT, s.app, 'qz-ta-profile.json'); return p && fs.existsSync(p) ? ` --profile "${c.rel(p)}"` : ''; }
+
 function stageTestDesign(s) {
   const out = path.join(c.resultsDir(s.runId), 'test-design');
-  const r = c.run(`bun .kiro/tools/qz-ta.ts pipeline "${s.workItem}" --repo "${s.app}" --allow-open-questions --out-dir "${c.rel(out)}"`, { quiet: true });
+  const r = c.run(`bun .kiro/tools/qz-ta.ts pipeline "${s.workItem}" --repo "${s.app}" --allow-open-questions --out-dir "${c.rel(out)}"${profileArg(s)}`, { quiet: true });
   const cases = c.readJson(path.join(out, 'test-cases.json'), { cases: [] }).cases.length;
   const cov = (r.out.match(/coverage: (\d+)% of acceptance criteria/) || [])[1];
   const quality = (r.out.match(/quality: average (\d+)\/100/) || [])[1];
@@ -153,9 +160,10 @@ function stageTestScripts(s) {
   const design = path.join(c.resultsDir(s.runId), 'test-design');
   const out = path.join(c.resultsDir(s.runId), 'test-scripts');
   if (!fs.existsSync(path.join(design, 'test-cases.json'))) fail('Run the test-design stage first.');
-  const mark = c.run(`bun .kiro/tools/qz-ta.ts mark all approved --by "${c.whoAmI()}" --out-dir "${c.rel(design)}"`, { quiet: true });
-  const suite = c.run(`bun .kiro/tools/qz-ta.ts suite "${c.rel(design)}/test-cases.json" --out-dir "${c.rel(design)}"`, { quiet: true });
-  const r = c.run(`bun .kiro/tools/qz-ta.ts scaffold "${c.rel(design)}/test-cases.json" --out-dir "${c.rel(out)}"`, { quiet: true });
+  const prof = profileArg(s);
+  const mark = c.run(`bun .kiro/tools/qz-ta.ts mark all approved --by "${c.whoAmI()}" --out-dir "${c.rel(design)}"${prof}`, { quiet: true });
+  const suite = c.run(`bun .kiro/tools/qz-ta.ts suite "${c.rel(design)}/test-cases.json" --out-dir "${c.rel(design)}"${prof}`, { quiet: true });
+  const r = c.run(`bun .kiro/tools/qz-ta.ts scaffold "${c.rel(design)}/test-cases.json" --out-dir "${c.rel(out)}"${prof}`, { quiet: true });
   const specs = checks.walk(out, (p) => p.endsWith('.spec.ts'));
   const lintR = specs.length ? c.run(`bun .kiro/tools/qz-ta.ts spec-lint ${specs.map((p) => `"${c.rel(p)}"`).join(' ')}`, { quiet: true }) : { ok: true, out: 'no specs' };
   c.handoff(s.runId, 'test-scripts', {
@@ -177,25 +185,30 @@ function stageTestRun(s) {
   const hasPw = fs.existsSync(path.join(app, 'node_modules', '@playwright', 'test'));
   let e2e = { ran: false, note: 'Playwright not installed in the app (npm i -D @playwright/test; npx playwright install chromium). Unit and API tests ran.' };
   if (hasPw) {
-    const r = c.run('npx playwright test --reporter=json > ../../' + c.rel(path.join(reports, 'playwright-report.json')), { cwd: app, quiet: true });
-    e2e = { ran: true, ok: r.ok };
-    const ins = c.run(`bun .kiro/tools/qz-ta.ts results "${c.rel(path.join(reports, 'playwright-report.json'))}" --out-dir "${c.rel(reports)}"`, { quiet: true });
+    // The app must be running (npm start) at BASE_URL; the suite's own config reads it.
+    const reportFile = path.join(reports, 'playwright-report.json');
+    const r = c.run(`npx playwright test --reporter=json`, { cwd: app, quiet: true });
+    fs.writeFileSync(reportFile, r.out.slice(r.out.indexOf('{')));
+    const summary = c.readJson(reportFile, {});
+    const stats = summary.stats || {};
+    e2e = { ran: true, ok: r.ok, expected: stats.expected, unexpected: stats.unexpected, skipped: stats.skipped };
+    const ins = c.run(`bun .kiro/tools/qz-ta.ts results "${c.rel(path.join(reports, 'playwright-report.json'))}" --out-dir "${c.rel(reports)}"${profileArg(s)}`, { quiet: true });
     e2e.insights = ins.ok;
   }
   const md = [
     `# Test run — ${s.runId}`, '', `Trace ${s.traceId} · ${c.now()}`, '',
     '| Suite | Result |', '|---|---|',
     `| Unit and API (node:test) | ${unit.passed}/${unit.total} passed, ${unit.coverage}% line coverage |`,
-    `| End to end (Playwright) | ${e2e.ran ? (e2e.ok ? 'passed' : 'failed') + ' (see playwright-report.json)' : 'not run: ' + e2e.note} |`,
+    `| End to end (Playwright) | ${e2e.ran ? `${e2e.expected} passed, ${e2e.unexpected} failed (playwright-report.json)` : 'not run: ' + e2e.note} |`,
     '', unit.failures.length ? ['Failures:', ...unit.failures.map((f) => `- ${f}`)].join('\n') : 'No failures.',
   ].join('\n');
   c.writeText(path.join(reports, 'test-run.md'), md);
   c.writeJson(path.join(reports, 'test-run.json'), { unit: { ...unit, tap: undefined }, e2e });
   c.handoff(s.runId, 'test-run', {
-    mode: 'command', status: unit.failed === 0 ? 'done' : 'failed', summary: `Unit and API: ${unit.passed}/${unit.total} passed, ${unit.coverage}% coverage. E2E: ${e2e.ran ? (e2e.ok ? 'passed' : 'failed') : 'not run (Playwright not installed)'}.`,
-    inputs: [s.app], outputs: ['reports/test-run.md', 'reports/unit-tests.tap'], checks: [{ name: 'unit', ok: unit.failed === 0, detail: `${unit.passed}/${unit.total}` }, { name: 'e2e', ok: e2e.ran ? e2e.ok : true, detail: e2e.ran ? 'ran' : 'skipped' }], next: 'review',
+    mode: 'command', status: unit.failed === 0 ? 'done' : 'failed', summary: `Unit and API: ${unit.passed}/${unit.total} passed, ${unit.coverage}% coverage. End to end: ${e2e.ran ? `${e2e.expected} passed, ${e2e.unexpected} failed in a real browser` : 'not run (Playwright not installed)'}.`,
+    inputs: [s.app], outputs: ['reports/test-run.md', 'reports/unit-tests.tap'], checks: [{ name: 'unit', ok: unit.failed === 0, detail: `${unit.passed}/${unit.total}` }, { name: 'e2e', ok: e2e.ran ? e2e.ok : true, detail: e2e.ran ? `${e2e.expected} passed` : 'skipped' }], next: 'review',
   });
-  setStage(s, 'test-run', unit.failed === 0 ? 'done' : 'failed');
+  setStage(s, 'test-run', unit.failed === 0 && (!e2e.ran || e2e.ok) ? 'done' : 'failed');
   say(md);
 }
 

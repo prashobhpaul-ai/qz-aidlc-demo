@@ -1,6 +1,17 @@
-# QualiZeal AI-DLC demo workspace (Kiro)
+# QualiZeal AI-DLC + harness demo workspace (Kiro)
 
-A ready Kiro workspace that takes a product requirement through the AI-driven development lifecycle (AI-DLC) and into a working, QualiZeal-branded web app, with governance and test engineering built in.
+One workspace, one demo, two stories: the AI-driven development lifecycle (AI-DLC) as the method, and the QualiZeal **harness** as the layer that makes agents safe, cheap and traceable in a real team. A work item goes in; a working QualiZeal-branded app, its test suite, its end-to-end scripts and the evidence for every step come out.
+
+- **`harness/`** — the deck "Agent Harness, the QualiZeal way" in code: readiness check, deterministic router with model routing by complexity, tool tiers, knowledge adapter, separation of duties, one trace id. See `harness/README.md`.
+- **`observability/<run>/`** — every handoff, trace, gate decision and the credit ledger. **`results/<run>/`** — every deliverable.
+- **`apps/qz-assistant/`** — the demo scenario: a company assistant that answers from local knowledge and talks back with browser speech, with 21 unit/API tests and a 9-test Playwright suite that passes in a real browser.
+- **`work-items/`** — WI-201 (the full build, replayed by `demo/reference-run.js` with zero credits), WI-202 (a small live increment, ~8 credits), WI-999 (a ticket the readiness check sends back).
+
+Start with `DEMO-RUNBOOK.md`.
+
+---
+
+## The AI-DLC layer
 
 It is built in two layers, and the split is the point:
 
@@ -36,9 +47,9 @@ flowchart LR
 
 Everything is local. There are no MCP servers, and no Jira, Confluence or GitHub API calls. Requirements live in `.kiro/knowledge/qz-demo-shared/requirements/`.
 
-## The app
+## The apps
 
-`apps/defect-intake/` is a small defect logging and triage web app in QualiZeal branding: Node.js 22, no dependencies, JSON-file storage. It is the target of the demo requirement **QZD-102** (flag defects that breach their response SLA).
+`apps/qz-assistant/` is the harness demo (above). `apps/defect-intake/` is a small defect logging and triage web app in QualiZeal branding: Node.js 22, no dependencies, JSON-file storage. It is the target of the demo requirement **QZD-102** (flag defects that breach their response SLA).
 
 ```
 cd apps/defect-intake
@@ -62,18 +73,23 @@ Needs: Kiro IDE (signed in), [Bun](https://bun.sh) on the PATH, Node.js 22.
 ## Folders
 
 ```
+harness/                     the QualiZeal harness: pipeline, router, models, agent templates, scripts
+observability/, results/     one folder per run: evidence, and deliverables (generated; replay with demo/reference-run.js)
+work-items/                  WI-201, WI-202, WI-999
+knowledge/                   records agents can find but not rewrite; proposals; generated index
+apps/qz-assistant/           the assistant with voice, tests and Playwright suite
+apps/defect-intake/          the earlier AI-DLC-only demo app (QZD-102)
 .kiro/, aidlc/, AGENTS.md    the installed workspace (AWS AI-DLC runtime + QualiZeal plugins)
 aidlc/plugins/qz-*           plugin sources, each with its own tests (bun test)
-apps/defect-intake/          the QualiZeal web app the workflow builds on
-examples/QZD-102/            outputs for the demo requirement (see its README for what is real vs reference)
-demo/                        apply / reset helpers for the demo
+examples/                    reference artifacts for WI-201 and QZD-102 (labelled)
+demo/                        reference-run.js, qzd102.js
 package/                     runtimes and setup scripts to install the same layers into another project
 ```
 
 ## Honest limits
 
 - **Model choice matters.** AWS recommends running the AI-DLC conductor on Kiro IDE with Claude Opus. Kiro's free tier offers only some models; weaker models may skip the reviewer pass or rush a gate. Use the fallback outputs in `examples/` if that happens on the day.
-- **Credits.** A full AI-DLC run is long. On a free Kiro plan, run one stage live and show the rest from `examples/`.
+- **Credits.** The harness's deterministic path and model routing keep a run to single or low double digits (estimates in `observability/<run>/credits.json`; record the real figure from the Kiro status bar). The full `/aidlc` conductor is still available for enterprise scope and costs more.
 - **Guard and audit run in the IDE.** They govern what agents do; a person with shell access can still change files. The signed audit head and the CI compliance job are what make tampering visible.
 - **Local only.** Connectors (Jira, Confluence, GitLab) are deliberately off for this demo. In a client setup they are added behind the same commands.
 - **Demo app.** No authentication, single-user JSON storage, no deployment target.

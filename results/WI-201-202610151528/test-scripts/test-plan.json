@@ -1,0 +1,39 @@
+{
+  "workItem": "WI-201",
+  "mappings": [
+    {
+      "acId": "AC-3",
+      "xrayKey": "PENDING",
+      "level": "api",
+      "specFile": "e2e/tests/api/assistantWI201.api.spec.ts",
+      "testTitle": "WI-PENDING | Assistant - The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat with a question of fewer than 2… @regression"
+    },
+    {
+      "acId": "AC-7",
+      "xrayKey": "PENDING",
+      "level": "api",
+      "specFile": "e2e/tests/api/assistantWI201.api.spec.ts",
+      "testTitle": "WI-PENDING | Assistant - The last 50 turns are returned with time, question, whether it was answered and whether it came by voice when calls… @regression"
+    }
+  ],
+  "specFiles": [
+    {
+      "path": "e2e/tests/api/assistantWI201.api.spec.ts",
+      "action": "create"
+    }
+  ],
+  "testData": {
+    "synthetic": true,
+    "notes": "Synthetic values from qz-ta data; no real customer data"
+  },
+  "environments": [
+    "local",
+    "qa"
+  ],
+  "provenance": {
+    "agent": "qz-test-automation-automation-agent",
+    "sources": [
+      "test-cases.json"
+    ]
+  }
+}

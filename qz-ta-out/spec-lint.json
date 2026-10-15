@@ -1,0 +1,21 @@
+{
+  "files": 1,
+  "errors": 2,
+  "warnings": 0,
+  "findings": [
+    {
+      "file": "results/WI-201-202610151528/test-scripts/scaffold/e2e/tests/api/assistantWI201.api.spec.ts",
+      "line": 10,
+      "rule": "pending-key",
+      "severity": "error",
+      "message": "test-management key still PENDING: create the Xray test and put its key in the title"
+    },
+    {
+      "file": "results/WI-201-202610151528/test-scripts/scaffold/e2e/tests/api/assistantWI201.api.spec.ts",
+      "line": 25,
+      "rule": "pending-key",
+      "severity": "error",
+      "message": "test-management key still PENDING: create the Xray test and put its key in the title"
+    }
+  ]
+}

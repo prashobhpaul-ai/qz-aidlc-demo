@@ -10,7 +10,7 @@ export class AssistantPage {
   readonly status: Locator;
 
   constructor(private readonly page: Page) {
-    this.question = page.getByLabel('Your question');
+    this.question = page.getByLabel('Your question', { exact: true });
     this.askButton = page.getByRole('button', { name: 'Ask' });
     this.micButton = page.getByRole('button', { name: 'Speak your question' });
     this.speakToggle = page.getByLabel('Speak replies');

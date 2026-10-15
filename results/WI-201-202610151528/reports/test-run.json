@@ -1,0 +1,17 @@
+{
+  "unit": {
+    "total": 21,
+    "passed": 21,
+    "failed": 0,
+    "coverage": 95.3,
+    "failures": []
+  },
+  "e2e": {
+    "ran": true,
+    "ok": true,
+    "expected": 9,
+    "unexpected": 0,
+    "skipped": 0,
+    "insights": true
+  }
+}

@@ -3,13 +3,57 @@
   "version": "1.0.0",
   "$comment": "Team additions merged into the qz-platform guard. Teams may add deny/ask rules, protected paths, secret patterns, hosts and injection wording. They cannot remove a platform deny or add an allow.",
   "deny": [
-    { "id": "QZD-NO-NPM-ADD", "tool": "shell", "match": "\\bnpm\\s+(i|install|add)\\s+\\S", "message": "The Defect Intake app has no runtime dependencies. Adding an npm package is an architecture decision for a person, not an agent." }
+    {
+      "id": "QZD-NO-NPM-ADD",
+      "tool": "shell",
+      "match": "\\bnpm\\s+(i|install|add)\\s+\\S",
+      "message": "The Defect Intake app has no runtime dependencies. Adding an npm package is an architecture decision for a person, not an agent."
+    },
+    {
+      "id": "QZH-NO-SELF-APPROVAL",
+      "tool": "shell",
+      "match": "harness/run\\.js\\s+gate\\s+approve",
+      "message": "Approvals are human-only (separation of duties). Tell the person which gate is waiting; never approve it."
+    },
+    {
+      "id": "QZH-NO-RECORD-WRITE",
+      "tool": "write",
+      "match": "(^|/)knowledge/records/",
+      "message": "Knowledge records are read-only for agents. Propose with: node harness/run.js knowledge propose ..."
+    },
+    {
+      "id": "QZH-NO-OBS-WRITE",
+      "tool": "write",
+      "match": "(^|/)observability/",
+      "message": "observability/ is written by the harness only (handoffs, trace, gates, credits). Use node harness/run.js done <stage> to record a handoff."
+    },
+    {
+      "id": "QZH-NO-HARNESS-EDIT",
+      "tool": "write",
+      "match": "(^|/)harness/(harness|models)\\.json$|(^|/)harness/(run|lib/.*)\\.js$",
+      "message": "The harness configuration and scripts are governance; a person changes them."
+    }
   ],
   "ask": [
-    { "id": "ASK-QZD-DATA", "tool": "write", "match": "(^|/)apps/defect-intake/data/", "message": "This changes the stored defect data; a person confirms." },
-    { "id": "ASK-QZD-BRAND", "tool": "write", "match": "(^|/)skills/qz-brand/(assets|tokens)/", "message": "Brand assets and tokens are owned by marketing; a person confirms any change." }
+    {
+      "id": "ASK-QZD-DATA",
+      "tool": "write",
+      "match": "(^|/)apps/defect-intake/data/",
+      "message": "This changes the stored defect data; a person confirms."
+    },
+    {
+      "id": "ASK-QZD-BRAND",
+      "tool": "write",
+      "match": "(^|/)skills/qz-brand/(assets|tokens)/",
+      "message": "Brand assets and tokens are owned by marketing; a person confirms any change."
+    }
   ],
-  "write": { "denyPaths": [] },
-  "network": { "allowedHosts": [], "deniedHostPatterns": [] },
+  "write": {
+    "denyPaths": []
+  },
+  "network": {
+    "allowedHosts": [],
+    "deniedHostPatterns": []
+  },
   "injection": []
 }

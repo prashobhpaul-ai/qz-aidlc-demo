@@ -25,7 +25,8 @@ function checkReadiness(file) {
   add('no-vague-words', vague.length === 0, vague.length ? `vague: ${[...new Set(vague)].join(', ')}` : 'none');
   const scope = /^##\s*(Interfaces|Scope|Touches|Components?)/im.test(text);
   add('scope-known', scope, scope ? 'interfaces or scope section present' : 'add an Interfaces or Scope section naming what this touches');
-  const open = (text.match(/^##\s*Open questions[\s\S]*?(?=^##|\Z)/im) || [''])[0].split('\n').filter((l) => /^-\s+\S/.test(l));
+  const openSection = (text.match(/^##\s*Open questions\s*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/im) || ['', ''])[1];
+  const open = openSection.split('\n').filter((l) => /^-\s+\S/.test(l));
   add('open-questions-owned', open.every((l) => /\(default:|\(decide:|\(owner:/i.test(l)), open.length ? `${open.length} open question(s); each needs "(default: ...)" or "(owner: ...)"` : 'no open questions');
 
   const failed = checks.filter((c) => !c.ok);

@@ -1,5 +1,6 @@
 ---
 name: qz-architect
+display_name: QualiZeal Architect
 description: Harness stage "design". Writes the design note and task list for the approved requirements. Model is set by the router (tier {{TIER}}).
 model: {{MODEL}}
 tools: ["read", "write", "shell"]

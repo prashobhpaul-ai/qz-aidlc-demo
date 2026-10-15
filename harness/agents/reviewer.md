@@ -1,5 +1,6 @@
 ---
 name: qz-reviewer
+display_name: QualiZeal Reviewer
 description: Harness stage "review". Reviews the change against the criteria, design and standards and records findings; critical findings block. Model is set by the router (tier {{TIER}}).
 model: {{MODEL}}
 tools: ["read", "write", "shell"]

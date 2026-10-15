@@ -1,5 +1,6 @@
 ---
 name: qz-automation
+display_name: QualiZeal Automation
 description: Harness stage "test-finish". Fills the TODOs in the generated Playwright skeletons with real calls to the suite's fixtures, page objects and services. Model is set by the router (tier {{TIER}}).
 model: {{MODEL}}
 tools: ["read", "write", "shell"]

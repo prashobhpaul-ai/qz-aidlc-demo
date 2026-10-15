@@ -1,0 +1,55 @@
+{
+  "generatedAt": "2026-10-15T16:02:47.044Z",
+  "workItem": "WI-201",
+  "speed": {
+    "storyToCasesMin": 0,
+    "casesToSuitesMin": 0,
+    "suitesToFirstRunMin": null,
+    "note": "minutes between artifact timestamps; approval waits included"
+  },
+  "quality": {
+    "caseQualityAvg": 98,
+    "specLintErrors": null,
+    "note": "no run yet"
+  },
+  "coverage": {
+    "acCoveredPct": 100,
+    "acTotal": 8,
+    "gaps": 10,
+    "executedAcs": null,
+    "cases": 10,
+    "automationCandidates": 2,
+    "techniques": 4
+  },
+  "maintainability": {
+    "flakyRate": null,
+    "locatorFailures": null,
+    "suiteHealth": 100,
+    "specLintWarnings": null,
+    "stepsBoundToExistingCode": 14
+  },
+  "reusability": {
+    "reusableAsIs": [
+      "contracts (5)",
+      "deterministic tools (17 commands)",
+      "skills (5)",
+      "agents (5)",
+      "stages (4)",
+      "scope"
+    ],
+    "teamSpecific": [
+      "profile (qz-ta-profile.json)"
+    ],
+    "note": "another team reuses everything except its own profile"
+  },
+  "humanIntervention": {
+    "questionsAsked": 0,
+    "questionsAnswered": 0,
+    "casesApproved": 0,
+    "casesRejected": 0,
+    "casesAddedByPeopleOrAgent": 0,
+    "healsProposed": 0,
+    "healsAccepted": 0,
+    "healsRejected": 0
+  }
+}

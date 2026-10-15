@@ -26,8 +26,8 @@ function whoAmI() {
   return process.env.USERNAME || process.env.USER || 'unknown';
 }
 
-function run(cmd, { cwd = ROOT, quiet = false } = {}) {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', env: { ...process.env, FORCE_COLOR: '0' } });
+function run(cmd, { cwd = ROOT, quiet = false, env = {} } = {}) {
+  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', env: { ...process.env, FORCE_COLOR: '0', ...env } });
   const out = `${r.stdout || ''}${r.stderr || ''}`;
   if (!quiet) process.stdout.write(out);
   return { ok: r.status === 0, status: r.status, out };

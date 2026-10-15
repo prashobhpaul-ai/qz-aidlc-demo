@@ -23,6 +23,16 @@ const { checkReadiness } = require('./lib/readiness');
 const { plan } = require('./lib/router');
 const checks = require('./lib/checks');
 const kb = require('./lib/knowledge');
+const { spawn, spawnSync } = require('node:child_process');
+
+function waitForHealth(port, tries = 40) {
+  const probe = `fetch('http://localhost:${port}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
+  for (let i = 0; i < tries; i++) {
+    if (spawnSync(process.execPath, ['-e', probe]).status === 0) return true;
+    spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},250)']);
+  }
+  return false;
+}
 
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -45,7 +55,10 @@ function start() {
   const runId = `${key}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`;
   const traceId = `${key}:${c.sha(runId).slice(0, 8)}`;
   const app = flag('--app') || (text.match(/^- app:\s*(\S+)/m) || [])[1] || null;
-  const state = { runId, traceId, workItem: c.rel(path.resolve(file)), app, requester: c.whoAmI(), startedAt: c.now(), agentIdentity: 'qz-agent' };
+  // The requester is whoever raised the work item ("- requester: ..."); falls back to the person starting the run.
+  const requester = (text.match(/^- requester:\s*(.+)$/m) || [])[1] || c.whoAmI();
+  const previous = c.readJson(c.STATE);
+  const state = { runId, traceId, workItem: c.rel(path.resolve(file)), app, requester: requester.trim(), startedAt: c.now(), agentIdentity: 'qz-agent' };
   c.writeJson(c.STATE, state);
   fs.mkdirSync(c.resultsDir(runId), { recursive: true });
   c.writeJson(path.join(c.runDir(runId), 'run.json'), state);
@@ -53,7 +66,12 @@ function start() {
   say(`Run ${runId} started. Trace ${traceId}. Observability: ${c.rel(c.runDir(runId))}/  Results: ${c.rel(c.resultsDir(runId))}/`);
   stageReadiness(state);
   const ready = c.readJson(path.join(c.runDir(runId), 'readiness.json'));
-  if (!ready.ready) return;
+  if (!ready.ready) {
+    // A ticket that is not ready never becomes the active run; its readiness evidence stays in observability/.
+    if (previous) c.writeJson(c.STATE, previous); else fs.rmSync(c.STATE, { force: true });
+    say(`Evidence kept in ${c.rel(c.runDir(runId))}/. Active run unchanged${previous ? ` (${previous.runId})` : ''}.`);
+    return;
+  }
   stageRoute(state);
   next();
 }
@@ -185,9 +203,13 @@ function stageTestRun(s) {
   const hasPw = fs.existsSync(path.join(app, 'node_modules', '@playwright', 'test'));
   let e2e = { ran: false, note: 'Playwright not installed in the app (npm i -D @playwright/test; npx playwright install chromium). Unit and API tests ran.' };
   if (hasPw) {
-    // The app must be running (npm start) at BASE_URL; the suite's own config reads it.
+    // Start the app on its own port for the run so nobody has to start it by hand, then stop it.
+    const port = 3299;
+    const server = spawn(process.execPath, ['src/server.js'], { cwd: app, env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
+    waitForHealth(port);
     const reportFile = path.join(reports, 'playwright-report.json');
-    const r = c.run(`npx playwright test --reporter=json`, { cwd: app, quiet: true });
+    const r = c.run(`npx playwright test --reporter=json`, { cwd: app, quiet: true, env: { BASE_URL: `http://localhost:${port}` } });
+    server.kill();
     fs.writeFileSync(reportFile, r.out.slice(r.out.indexOf('{')));
     const summary = c.readJson(reportFile, {});
     const stats = summary.stats || {};
@@ -414,6 +436,44 @@ function knowledge() {
   fail('knowledge <index|find <id>|tag <tag>|scope <scope>|propose --id X --title T --body B [--type --scope --tags --owner --by]>');
 }
 
+
+// ---------- serve an app for the browser (detached so the chat is not blocked) ----------
+function serve() {
+  const appRel = args[1];
+  const pidFile = path.join(c.OBS, 'serve.json');
+  const running = c.readJson(pidFile, {});
+  if (appRel === '--stop' || args.includes('--stop')) {
+    for (const [name, info] of Object.entries(running)) { try { process.kill(info.pid); } catch { /* already gone */ } say(`stopped ${name}`); }
+    fs.rmSync(pidFile, { force: true });
+    return;
+  }
+  if (!appRel || !fs.existsSync(path.join(c.ROOT, appRel, 'src', 'server.js'))) fail('serve apps/<name> [--port n] | serve --stop');
+  const port = Number(flag('--port') || (appRel.includes('qz-assistant') ? 3200 : 3000));
+  if (running[appRel]) { try { process.kill(running[appRel].pid); } catch { /* stale */ } }
+  const child = spawn(process.execPath, ['src/server.js'], { cwd: path.join(c.ROOT, appRel), env: { ...process.env, PORT: String(port) }, detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+  running[appRel] = { pid: child.pid, port, startedAt: c.now() };
+  c.writeJson(pidFile, running);
+  say(waitForHealth(port) ? `${appRel} is running: http://localhost:${port}  (stop with: node harness/run.js serve --stop)` : `started ${appRel} but it did not answer on port ${port}`);
+}
+
+// ---------- preflight: is this laptop ready for the demo ----------
+function preflight() {
+  const rows = [];
+  const chk = (name, r, detail) => rows.push(`${r ? 'ok  ' : 'FAIL'} ${name}${detail ? ` - ${detail}` : ''}`);
+  const major = Number(process.versions.node.split('.')[0]);
+  chk('node 22+', major >= 22, process.versions.node);
+  const bun = c.run('bun --version', { quiet: true }); chk('bun on PATH', bun.ok, bun.out.trim());
+  const doc = c.run('bun .kiro/tools/aidlc.ts doctor', { quiet: true }); chk('AI-DLC doctor', /0 problems/.test(doc.out), (doc.out.match(/\d+ problems?[^\n]*/) || [''])[0]);
+  const comp = c.run('bun .kiro/tools/qz-platform-compliance.ts', { quiet: true }); chk('qz-platform compliance', comp.ok, comp.out.trim().split('\n').pop());
+  const ut = checks.unitTests(path.join(c.ROOT, 'apps', 'qz-assistant')); chk('assistant unit/API tests', ut.failed === 0 && ut.total > 0, `${ut.passed}/${ut.total}`);
+  const pw = fs.existsSync(path.join(c.ROOT, 'apps', 'qz-assistant', 'node_modules', '@playwright', 'test'));
+  chk('Playwright runner installed', pw, pw ? 'end-to-end tests will run' : 'run: node demo/prep.js');
+  const k = kb.rebuildIndex(); chk('knowledge index', k.lint.length === 0, `${k.index.count} records`);
+  const st = c.readJson(c.STATE); chk('active run', !!st, st ? `${st.runId} (${st.workItem})` : 'none');
+  say(rows.join('\n'));
+}
+
 // ---------- Kiro hook entry points (command actions, no credits) ----------
 function hook() {
   const kind = args[1];
@@ -430,11 +490,21 @@ function hook() {
     const input = payload.tool_input || {};
     c.trace(s.runId, 'tool.used', { tool: payload.tool_name || 'unknown', target: String(input.path || input.file_path || input.command || '').slice(0, 160) });
   }
-  if (kind === 'prompt') c.trace(s.runId, 'prompt.submitted', { chars: String(process.env.USER_PROMPT || '').length });
+  if (kind === 'prompt') {
+    const prompt = String(process.env.USER_PROMPT || payload.prompt || payload.user_prompt || '');
+    c.trace(s.runId, 'prompt.submitted', { chars: prompt.length });
+    // Only a person can type into the chat box, so an "APPROVE G1" prompt is a human decision.
+    // The hook records it; the agent only sees the outcome in its context.
+    const m = prompt.match(/^\s*approve\s+(G\d)\b/i);
+    if (m) {
+      const r = c.run(`node harness/run.js gate approve ${m[1].toUpperCase()} --by "${c.whoAmI().replace(/"/g, '')}"`, { quiet: true });
+      say(r.ok ? `HUMAN APPROVAL RECORDED: ${r.out.trim()} Continue with the next stage.` : `APPROVAL REFUSED: ${r.out.trim()} Tell the person why; do not try to approve it yourself.`);
+    }
+  }
   if (kind === 'stop') c.trace(s.runId, 'agent.turn.ended', {});
 }
 
 const cmd = args[0];
 try {
-  ({ start, status, next, stage, done, gate, credits: () => { const a = flag('--actual'); if (a) { const s = c.activeRun(); const f = path.join(c.runDir(s.runId), 'credits.json'); const l = c.readJson(f, {}); l.actualFromKiroStatusBar = Number(a); c.writeJson(f, l); } credits(); }, report, knowledge, hook }[cmd] || (() => fail('Usage: start | status | next | stage <id> | done <id> | gate approve <G> | credits | report | knowledge | hook')))();
+  ({ start, status, next, stage, done, gate, serve, preflight, credits: () => { const a = flag('--actual'); if (a) { const s = c.activeRun(); const f = path.join(c.runDir(s.runId), 'credits.json'); const l = c.readJson(f, {}); l.actualFromKiroStatusBar = Number(a); c.writeJson(f, l); } credits(); }, report, knowledge, hook }[cmd] || (() => fail('Usage: start | status | next | stage <id> | done <id> | gate approve <G> | serve | preflight | credits | report | knowledge | hook')))();
 } catch (e) { fail(e.message); }

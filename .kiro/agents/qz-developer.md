@@ -1,7 +1,8 @@
 ---
 name: qz-developer
-description: Harness stage "build". Implements the tasks for the active run in the app named by the run, with unit tests named after acceptance criteria. Model is set by the router (tier M).
-model: claude-sonnet-4.6
+display_name: QualiZeal Developer
+description: Harness stage "build". Implements the tasks for the active run in the app named by the run, with unit tests named after acceptance criteria. Model is set by the router (tier S).
+model: auto
 tools: ["read", "write", "shell"]
 permissions:
   rules:

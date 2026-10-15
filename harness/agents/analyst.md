@@ -1,5 +1,6 @@
 ---
 name: qz-analyst
+display_name: QualiZeal Analyst
 description: Harness stage "requirements". Turns the work item into stories and testable acceptance criteria. Model is set by the router (tier {{TIER}}).
 model: {{MODEL}}
 tools: ["read", "write", "shell"]

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qz-test-automation/test-cases",
+  "title": "Designed and enriched test cases, traceable to acceptance criteria and rules; approval of this set scopes what may be automated",
+  "type": "object",
+  "required": ["workItem", "version", "generatedBy", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "workItem": { "type": "string" },
+    "version": { "type": "string" },
+    "generatedBy": { "type": "string" },
+    "generatedAt": { "type": "string" },
+    "profile": { "type": ["string", "null"] },
+    "cases": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "objective", "type", "technique", "level", "priority", "risk", "preconditions", "data", "steps", "trace", "tags", "xrayKey", "automation", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-[A-Za-z0-9-]+-[0-9]{3,}$" },
+          "title": { "type": "string", "minLength": 8, "maxLength": 160 },
+          "objective": { "type": "string", "minLength": 8 },
+          "type": { "enum": ["functional", "negative", "boundary", "equivalence", "decision", "pairwise", "state", "auth", "e2e", "parity", "nfr", "accessibility", "security", "exploratory"] },
+          "technique": { "type": "string" },
+          "level": { "enum": ["api", "ui", "unit", "contract", "parity", "manual"] },
+          "priority": { "enum": ["P1", "P2", "P3", "P4"] },
+          "risk": { "type": "object", "required": ["score", "reasons"], "properties": { "score": { "type": "number", "minimum": 0, "maximum": 9 }, "reasons": { "type": "array", "items": { "type": "string" } } } },
+          "preconditions": { "type": "array", "items": { "type": "string" } },
+          "data": { "type": "object", "required": ["values"], "properties": { "ref": { "type": "string" }, "values": { "type": "object" } } },
+          "steps": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object", "required": ["n", "action", "expected"], "additionalProperties": false,
+              "properties": {
+                "n": { "type": "integer", "minimum": 1 },
+                "action": { "type": "string", "minLength": 3 },
+                "data": { "type": "string" },
+                "expected": { "type": "string" },
+                "binding": { "type": "object", "required": ["kind", "symbol", "confidence"], "properties": { "kind": { "enum": ["fixture", "page-object", "flow", "service", "base-page", "request-object", "helper", "enum", "none"] }, "symbol": { "type": "string" }, "file": { "type": "string" }, "confidence": { "type": "number", "minimum": 0, "maximum": 1 } } }
+              }
+            }
+          },
+          "cleanup": { "type": "array", "items": { "type": "string" } },
+          "trace": { "type": "object", "required": ["acIds", "ruleIds", "parameters"], "properties": { "acIds": { "type": "array", "items": { "type": "string" } }, "ruleIds": { "type": "array", "items": { "type": "string" } }, "parameters": { "type": "array", "items": { "type": "string" } } } },
+          "tags": { "type": "array", "items": { "type": "string", "pattern": "^@[A-Za-z0-9_-]+$" } },
+          "xrayKey": { "type": "string", "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$|^PENDING$" },
+          "automation": { "type": "object", "required": ["candidate", "score", "reasons"], "properties": { "candidate": { "type": "boolean" }, "score": { "type": "number", "minimum": 0, "maximum": 100 }, "reasons": { "type": "array", "items": { "type": "string" } }, "specFile": { "type": "string" }, "testTitle": { "type": "string" } } },
+          "status": { "enum": ["draft", "reviewed", "approved", "rejected"] },
+          "duplicates": { "type": "array", "items": { "type": "object", "required": ["ref", "similarity"], "properties": { "ref": { "type": "string" }, "similarity": { "type": "number" }, "where": { "type": "string" } } } },
+          "quality": { "type": "object", "required": ["score", "findings"], "properties": { "score": { "type": "number" }, "findings": { "type": "array", "items": { "type": "string" } } } }
+        }
+      }
+    }
+  }
+}

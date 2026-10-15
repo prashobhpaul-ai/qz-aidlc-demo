@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-10-15T15:20:24.259Z",
+  "count": 4,
+  "records": [
+    {
+      "file": "knowledge/records/KR-001-no-runtime-dependencies.md",
+      "id": "KR-001",
+      "type": "decision",
+      "scope": "global",
+      "tags": [
+        "architecture",
+        "dependencies",
+        "node"
+      ],
+      "owner": "platform-team",
+      "status": "accepted",
+      "title": "Demo apps have no runtime dependencies"
+    },
+    {
+      "file": "knowledge/records/KR-002-error-shape.md",
+      "id": "KR-002",
+      "type": "standard",
+      "scope": "global",
+      "tags": [
+        "api",
+        "errors"
+      ],
+      "owner": "platform-team",
+      "status": "accepted",
+      "title": "API error and success shapes"
+    },
+    {
+      "file": "knowledge/records/KR-003-browser-speech.md",
+      "id": "KR-003",
+      "type": "pattern",
+      "scope": "apps/qz-assistant",
+      "tags": [
+        "voice",
+        "browser",
+        "accessibility"
+      ],
+      "owner": "platform-team",
+      "status": "accepted",
+      "title": "Voice uses the browser's own speech engine"
+    },
+    {
+      "file": "knowledge/records/KR-004-test-naming.md",
+      "id": "KR-004",
+      "type": "standard",
+      "scope": "global",
+      "tags": [
+        "testing",
+        "traceability"
+      ],
+      "owner": "qe-team",
+      "status": "accepted",
+      "title": "Test names start with the acceptance criterion they prove"
+    }
+  ]
+}

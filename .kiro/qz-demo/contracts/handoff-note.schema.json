@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qz-demo/handoff-note/1.0.0",
+  "title": "Team handoff note (example contract)",
+  "type": "object",
+  "required": ["version", "workItem", "summary", "changedFiles"],
+  "properties": {
+    "version": { "const": "1.0.0" },
+    "workItem": { "type": "string", "pattern": "^[A-Z][A-Z0-9]+-\\d+$" },
+    "summary": { "type": "string", "minLength": 10 },
+    "changedFiles": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "risks": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": false
+}

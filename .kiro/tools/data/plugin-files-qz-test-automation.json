@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "plugin": "qz-test-automation",
+  "knowledge": [
+    "qz-test-automation-automation-agent/profiles.md",
+    "qz-test-automation-shared/formats.md",
+    "qz-test-automation-shared/model-routing.md",
+    "qz-test-automation-shared/step-writing-standard.md",
+    "qz-test-automation-shared/success-measures.md",
+    "qz-test-automation-shared/test-design-techniques.md",
+    "qz-test-automation-shared/workflow.md"
+  ]
+}

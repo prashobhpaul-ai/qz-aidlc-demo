@@ -1,0 +1,139 @@
+TCID,Test Type,Summary,Description,Priority,Labels,Requirement,Action,Data,Expected Result
+1,Manual,End to end: Flag defects that breach their response SLA,"Happy path through AC-1, AC-2, AC-3, AC-4, AC-6 in one flow, as a user would do it.
+
+Preconditions:
+- Test environment is dev or QA
+- Synthetic test data only
+- A valid bearer token for the caller's role
+
+Case: TC-QZD-102-001 · technique use-case-flow · level api",Highest,smoke use-case-flow,QZD-102,The time since it was logged is longer than its severity's response SLA,{{data.severity}},the defect is marked as breached
+1,,,,,,,The list is shown,,"it is never marked as breached, whatever its age"
+1,,,,,,,A defect is breached,{{data.breached}},"it shows an ""SLA breached"" badge with the hours overdue, and the badge does not rely on colour alone"
+1,,,,,,,A client calls GET /api/defects?breached=true,{{data.breached}},"only breached defects are returned, most overdue first"
+1,,,,,,,The list is shown,,"it shows a ""Due soon"" badge"
+2,Manual,Rejects malformed breached (value outside the allowed list),"Equivalence partitioning on breached: each invalid class is rejected without side effects.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-002 · technique equivalence-partitioning · level api",Highest,regression equivalence-partitioning,QZD-102,Prepare an otherwise valid input with breached set to each invalid class,value outside the allowed list,Input is ready
+2,,,,,,,Submit it to GET /api/defects,,For every class: the input is rejected with a validation error and nothing is saved
+3,Manual,"Rejects malformed severity (missing, null, empty, value outside the allowed list)","Equivalence partitioning on severity: each invalid class is rejected without side effects.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-003 · technique equivalence-partitioning · level api",Highest,regression equivalence-partitioning,QZD-102,Prepare an otherwise valid input with severity set to each invalid class,"missing; null; empty; value outside the allowed list",Input is ready
+3,,,,,,,Submit it to GET /api/defects,,For every class: the input is rejected with a validation error and nothing is saved
+4,Manual,The API returns 400 with error code VALIDATION_FAILED when breached has a value other than true or false,"Negative path check for AC-5: Given the API, When breached has a value other than true or false, Then the API returns 400 with error code VALIDATION_FAILED.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-004 · technique criterion-negative · level api",Highest,regression criterion-negative,QZD-102,Arrange: the API,severity: S1,Precondition is in place
+4,,,,,,,Breached has a value other than true or false,{{data.breached}},the API returns 400 with error code VALIDATION_FAILED
+5,Manual,"Accepts every allowed breached value (true, false)","Equivalence partitioning on breached: each allowed value is a valid class.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-005 · technique equivalence-partitioning · level api",High,regression equivalence-partitioning,QZD-102,Prepare an otherwise valid input with breached = {{each}},"true, false",Input is ready
+5,,,,,,,Submit it to GET /api/defects,,Accepted for every value
+6,Manual,"Accepts every allowed severity value (S1, S2, S3, S4)","Equivalence partitioning on severity: each allowed value is a valid class.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-006 · technique equivalence-partitioning · level api",High,regression equivalence-partitioning,QZD-102,Prepare an otherwise valid input with severity = {{each}},"S1, S2, S3, S4",Input is ready
+6,,,,,,,Submit it to GET /api/defects,,Accepted for every value
+7,Manual,"It is never marked as breached, whatever its age when the list is shown","Acceptance check for AC-2: Given a defect that has left NEW, When the list is shown, Then it is never marked as breached, whatever its age.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-007 · technique criterion-positive · level api",High,regression criterion-positive,QZD-102,Arrange: a defect that has left NEW,severity: S1,Precondition is in place
+7,,,,,,,The list is shown,,"it is never marked as breached, whatever its age"
+8,Manual,"It shows an ""SLA breached"" badge with the hours overdue, and the badge does not rely on colour alone when is breached","Acceptance check for AC-3: Given the defect list screen, When a defect is breached, Then it shows an ""SLA breached"" badge with the hours overdue, and the badge does not rely on colour alone.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-008 · technique criterion-positive · level api",High,regression criterion-positive,QZD-102,Arrange: the defect list screen,severity: S1,Precondition is in place
+8,,,,,,,A defect is breached,{{data.breached}},"it shows an ""SLA breached"" badge with the hours overdue, and the badge does not rely on colour alone"
+9,Manual,"Only breached defects are returned, most overdue first when calls GET /api/defects?breached=true","Acceptance check for AC-4: Given the API, When a client calls GET /api/defects?breached=true, Then only breached defects are returned, most overdue first.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-009 · technique criterion-positive · level api",High,regression criterion-positive,QZD-102,Arrange: the API,severity: S1,Precondition is in place
+9,,,,,,,A client calls GET /api/defects?breached=true,{{data.breached}},"only breached defects are returned, most overdue first"
+10,Manual,The defect is marked as breached when the time since it was logged is longer than its severity's response SLA,"Acceptance check for AC-1: Given a defect in status NEW, When the time since it was logged is longer than its severity's response SLA, Then the defect is marked as breached.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-010 · technique criterion-positive · level api",High,regression criterion-positive,QZD-102,Arrange: a defect in status NEW,severity: S1,Precondition is in place
+10,,,,,,,The time since it was logged is longer than its severity's response SLA,{{data.severity}},the defect is marked as breached
+11,Manual,"State: ""triage"" is refused in final state REJECTED","Invalid transition: REJECTED has no outgoing transitions, so ""triage"" must be refused without changing state.
+
+Preconditions:
+- An item in state REJECTED
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-011 · technique state-transition-invalid · level api",High,regression state-transition-invalid,QZD-102,"Trigger ""triage""",,"Refused; the item stays in state REJECTED"
+12,Manual,"State: ""triage"" is refused in final state TRIAGED","Invalid transition: TRIAGED has no outgoing transitions, so ""triage"" must be refused without changing state.
+
+Preconditions:
+- An item in state TRIAGED
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-012 · technique state-transition-invalid · level api",High,regression state-transition-invalid,QZD-102,"Trigger ""triage""",,"Refused; the item stays in state TRIAGED"
+13,Manual,"It shows a ""Due soon"" badge when the list is shown","Acceptance check for AC-6: Given a defect is due within the next hour, When the list is shown, Then it shows a ""Due soon"" badge.
+
+Preconditions:
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-013 · technique criterion-positive · level api",Medium,regression criterion-positive,QZD-102,Arrange: a defect is due within the next hour,severity: S1,Precondition is in place
+13,,,,,,,The list is shown,,"it shows a ""Due soon"" badge"
+14,Manual,State: NEW → REJECTED on reject,"State-transition testing: from NEW, the event ""reject"" moves the item to REJECTED.
+
+Preconditions:
+- An item in state NEW
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-014 · technique state-transition · level api",Medium,regression state-transition,QZD-102,"Trigger ""reject""",,The item is in state REJECTED
+15,Manual,State: NEW → TRIAGED on triage,"State-transition testing: from NEW, the event ""triage"" moves the item to TRIAGED.
+
+Preconditions:
+- An item in state NEW
+- Environment local or qa; never production
+- A valid bearer token for the caller's role
+- Synthetic test data only
+
+Case: TC-QZD-102-015 · technique state-transition · level api",Medium,regression state-transition,QZD-102,"Trigger ""triage""",,The item is in state TRIAGED

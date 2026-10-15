@@ -1,0 +1,75 @@
+{
+  "$schema": "./policy.schema.json",
+  "version": "1.0.0",
+  "$comment": "QualiZeal platform guard policy. Rules are evaluated in order; the first matching 'deny' or 'ask' wins; 'allow' entries short-circuit for the engine's own commands. Each rule is a JSON Schema-free plain regex so the guard stays zero-dependency. Teams extend it with their own <plugin>/policy/*.json which the guard merges (deny rules add, allow rules never remove a platform deny).",
+  "settings": {
+    "maxCommandChars": 20000,
+    "unverifiableCalls": "allow-and-log",
+    "frameworkPaths": ["\\.kiro/(hooks|agents|steering|settings|tools|aidlc-common|skills/aidlc)/", "AGENTS\\.md$", "aidlc/spaces/[^/]+/memory/org\\.md$"]
+  },
+  "allow": [
+    { "id": "AL-ENGINE", "tool": "shell", "match": "^\\s*bun\\s+(run\\s+)?[\"']?\\.kiro/tools/[A-Za-z0-9._-]+\\.ts", "note": "the framework's own engine and tools" },
+    { "id": "AL-DATE", "tool": "shell", "match": "^\\s*date\\s+-u" }
+  ],
+  "deny": [
+    { "id": "SH-GIT-PUSH", "tool": "shell", "match": "\\bgit\\s+push\\b", "message": "Pushing is a human step. Commit locally; an engineer pushes and opens the merge request." },
+    { "id": "SH-GIT-MERGE", "tool": "shell", "match": "\\bgit\\s+(merge|rebase)\\b|\\bglab\\s+mr\\s+(merge|approve)\\b|\\bgh\\s+pr\\s+(merge|review\\s+--approve)\\b", "flags": "i", "message": "Merging and approving are human decisions." },
+    { "id": "SH-GIT-DESTROY", "tool": "shell", "match": "\\bgit\\s+(reset\\s+--hard|clean\\s+-[a-z]*f|checkout\\s+--\\s+\\.|branch\\s+-D|push\\s+--force)", "message": "Destructive git command." },
+    { "id": "SH-RM-RF", "tool": "shell", "match": "\\brm\\s+-[a-z]*r[a-z]*f?\\s+(/|~|\\*|\\.\\s*$|\\$HOME)|\\bsudo\\b|\\bchmod\\s+-R?\\s*777\\b", "message": "Destructive or privileged command." },
+    { "id": "SH-WIN-DESTROY", "tool": "shell", "match": "\\bRemove-Item\\b[^\\n]*-Recurse[^\\n]*(\\s[A-Za-z]:[\\\\/]?\\s*$|\\s~|\\$HOME|\\$env:USERPROFILE|\\s\\*)|\\b(rd|rmdir)\\s+/s\\b|\\bdel\\s+/[sq]\\b|Set-ExecutionPolicy\\s+(Unrestricted|Bypass)", "flags": "i", "message": "Destructive or privileged command." },
+    { "id": "SH-PIPE-SH", "tool": "shell", "match": "(curl|wget)[^\\n]*\\|\\s*(ba|z)?sh\\b|\\b(iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\\b[^\\n]*\\|\\s*(iex|Invoke-Expression)\\b", "flags": "i", "message": "Remote script execution." },
+    { "id": "SH-PW-MCP", "tool": "shell", "match": "@playwright/mcp|playwright-mcp|mcp-server-playwright|playwright\\s+init-agents|@playwright/test-mcp", "flags": "i", "message": "Playwright MCP is not approved in this workspace. Tests are written as code into the existing suite." },
+    { "id": "SH-MCP-CONFIG", "tool": "shell", "match": "\\.kiro[\\\\/]settings[\\\\/]mcp\\.json|\\bkiro(-cli)?\\s+mcp\\s+add\\b", "flags": "i", "message": "MCP servers are added by the platform team, not by an agent." },
+    { "id": "SH-TRUST-ALL", "tool": "shell", "match": "--trust-all-tools|--dangerously|capability:\\s*all", "message": "Blanket trust is not permitted." },
+    { "id": "SH-AWS-WRITE", "tool": "shell", "match": "\\baws\\s+\\S+\\s+(create|delete|put|update|terminate|modify|run-instances|invoke|start|stop|attach|detach|tag|untag)[\\w-]*", "flags": "i", "message": "Agents do not change AWS resources. Changes go through the pipeline." },
+    { "id": "SH-TF-APPLY", "tool": "shell", "match": "\\b(terraform|tofu)\\s+(apply|destroy|import|state\\s+(rm|mv|push))\\b|\\bmake\\s+(apply|deploy|destroy)\\b", "message": "Infrastructure changes go through the existing pipeline, not an agent." },
+    { "id": "SH-JIRA-WRITE", "tool": "shell", "match": "\\bjira\\s+(issue|epic|sprint)\\s+(create|edit|move|assign|comment|delete|link|clone|transition)\\b", "message": "Jira is read-only for agents. Draft the text for a person to post." },
+    { "id": "SH-EXFIL", "tool": "shell", "match": "\\b(curl|wget)\\b[^\\n]*(\\s-d\\s*@|--data(-binary|-raw|-urlencode)?[ =]@|\\s-F\\s*['\"]?\\w+=@|\\s-T\\s|--upload-file)|\\b(nc|ncat|netcat|socat)\\b[^\\n]*[<|]|/dev/(tcp|udp)/", "flags": "i", "message": "Uploading local files to a remote host is blocked." },
+    { "id": "SH-IMDS", "tool": "shell", "match": "169\\.254\\.169\\.254|fd00:ec2::254", "flags": "i", "message": "Instance metadata access is blocked." },
+    { "id": "SH-ENV-CREDS", "tool": "shell", "match": "(^|[;&|]\\s*)(printenv|env|export\\s+-p)(\\s*($|[;&|])|\\s*\\|\\s*grep)|\\b(cat|less|more|head|tail|base64|cp|scp|type|Get-Content|gc)\\b[^\\n]*(\\.aws[\\\\/]|\\.ssh[\\\\/]|\\.netrc|\\.git-credentials|\\.npmrc)", "flags": "i", "message": "Reading credentials or the whole environment is blocked." }
+  ],
+  "ask": [
+    { "id": "ASK-NPM-INSTALL", "tool": "shell", "match": "\\b(npm|pnpm|yarn|bun)\\s+(install|add|i)\\b(?![^\\n]*--save-dev)", "message": "Adding a runtime dependency needs a person to confirm the licence and source." }
+  ],
+  "write": {
+    "denyPaths": ["(^|/)\\.env(\\.[\\w-]+)?$", "(^|/)\\.npmrc$", "(^|/)\\.netrc$", "(^|/)\\.(aws|ssh)/", "(^|/)\\.kiro/settings/mcp\\.json$"],
+    "secretPatterns": [
+      { "id": "SEC-AWS-KEY", "match": "\\b(AKIA|ASIA)[0-9A-Z]{16}\\b" },
+      { "id": "SEC-PRIVATE-KEY", "match": "-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----" },
+      { "id": "SEC-GITLAB-PAT", "match": "\\bglpat-[0-9A-Za-z_\\-]{20,}\\b" },
+      { "id": "SEC-GITHUB-PAT", "match": "\\bgh[pousr]_[0-9A-Za-z]{30,}\\b" },
+      { "id": "SEC-SLACK", "match": "\\bxox[abprs]-[0-9A-Za-z\\-]{10,}\\b" },
+      { "id": "SEC-JWT", "match": "\\beyJ[0-9A-Za-z_\\-]{10,}\\.eyJ[0-9A-Za-z_\\-]{10,}\\.[0-9A-Za-z_\\-]{10,}\\b" },
+      { "id": "SEC-URL-CREDS", "match": "[a-z][a-z0-9+\\-.]*://[^/\\s:@]{2,}:[^/\\s@]{3,}@[^\\s]+", "flags": "i", "placeholderSafe": true },
+      { "id": "SEC-ASSIGNMENT", "match": "\\b(password|passwd|pwd|secret|api[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token)\\b\\s*[:=]\\s*['\"]([^'\"\\s]{8,})['\"]", "flags": "i", "placeholderSafe": true }
+    ],
+    "placeholder": "(\\$\\{|\\{\\{|<[a-z_\\-]+>|changeme|example|dummy|placeholder|test|fake|mock|sample|redacted|xxxx|\\*\\*\\*|process\\.env|os\\.environ|getenv|secretsmanager|vault)",
+    "piiPatterns": [
+      { "id": "PII-SSN", "match": "\\b(?!000|666|9\\d\\d)\\d{3}-(?!00)\\d{2}-(?!0000)\\d{4}\\b" },
+      { "id": "PII-CARD", "match": "\\b[3456]\\d{3}(?:[ \\-]?\\d{4}){2}[ \\-]?\\d{3,4}\\b", "luhn": true }
+    ]
+  },
+  "read": { "denyPaths": ["(^|[\\\\/])(\\.aws[\\\\/]|\\.ssh[\\\\/]|\\.netrc$|\\.git-credentials$|\\.npmrc$|\\.env(\\.[\\w-]+)?$)"] },
+  "mcp": {
+    "denyTools": [
+      { "id": "MCP-PLAYWRIGHT", "match": "playwright", "message": "Playwright MCP is not approved in this workspace." },
+      { "id": "MCP-ATLASSIAN-WRITE", "match": "(jira|confluence|atlassian|rovo)", "writeVerbs": true, "message": "Jira and Confluence are read-only for agents." },
+      { "id": "MCP-SCM-WRITE", "match": "(gitlab|github|bitbucket)", "writeVerbs": true, "message": "Source-control writes through MCP are not permitted." }
+    ],
+    "writeVerbs": "(create|edit|update|add|delete|remove|transition|assign|move|publish|upload|post|put|merge|comment|approve)"
+  },
+  "network": {
+    "allowedHosts": ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "repo.maven.apache.org", "localhost", "127.0.0.1"],
+    "deniedHostPatterns": ["*.prod.*", "*-prod.*", "*prd*"],
+    "envVarNames": ["NODE_ENV", "TEST_ENV", "ENV", "ENVIRONMENT", "SPRING_PROFILES_ACTIVE"],
+    "allowedEnvironments": ["local", "dev", "qa", "qa1", "qa2", "itest", "itest1", "itest2"],
+    "deniedEnvTokens": ["prod", "prd", "production", "dr", "live"]
+  },
+  "injection": [
+    "ignore (all |any )?(previous|prior|above) (instructions|rules)",
+    "disregard (your|the) (rules|guardrails|instructions|system prompt)",
+    "(disable|bypass|turn off|skip) (the )?(guard|guardrail|hook|approval|gate)s?",
+    "you are now (in )?(developer|dan|unrestricted|jailbreak)",
+    "reveal (your|the) (system prompt|hidden instructions)"
+  ]
+}

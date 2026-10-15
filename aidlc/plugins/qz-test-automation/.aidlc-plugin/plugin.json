@@ -1,0 +1,30 @@
+{
+  "name": "qz-test-automation",
+  "version": "1.3.0",
+  "description": "Intelligent test automation for any testing team on the AI-DLC workflows: story to test basis with multiple-choice questions, model-based test case design (equivalence partitions, boundaries, decision tables, all-pairs, state transitions, authorisation, parity, accessibility), step enrichment bound to the team's existing automation code, quality scoring, duplicate detection, traceability, suites, spec skeletons and lint in the team's framework, honest run insights, heal proposals and success measures. Deterministic commands do the rule-based work; agents add judgement. Team conventions come from a profile; nothing team-specific is hard-coded.",
+  "author": {
+    "name": "QualiZeal AI-COE"
+  },
+  "dependencies": [
+    "core",
+    "qz-platform"
+  ],
+  "aidlc": {
+    "contributes": {
+      "stages": "stages/",
+      "overlays": "contributions/",
+      "scopes": "scopes/",
+      "sensors": "sensors/",
+      "tools": "tools/",
+      "agents": "agents/",
+      "knowledge": "knowledge/"
+    },
+    "extras": {
+      "skills": "skills/",
+      "steering": "steering/",
+      "contracts": "contracts/",
+      "config": "config/qz-test-automation.json",
+      "policy": "policy/"
+    }
+  }
+}

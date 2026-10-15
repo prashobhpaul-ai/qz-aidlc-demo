@@ -1,0 +1,36 @@
+{
+  "name": "qz-platform",
+  "version": "1.2.1",
+  "description": "QualiZeal platform guardrails for the AI-DLC workflows on Kiro. Team-neutral: a policy-driven PreToolUse guard for every agent, a signed tamper-evident audit chain (OpenTelemetry GenAI attribute names), a framework-integrity manifest, one JSON Schema validator for every team's handoff contracts, a compliance gate stage + sensor, a GitLab CI component, a promptfoo evaluation skeleton and a doctor. Team plugins (qz-demo and others) depend on it and ship only their domain rules.",
+  "author": {
+    "name": "QualiZeal AI-COE"
+  },
+  "dependencies": [
+    "core"
+  ],
+  "aidlc": {
+    "contributes": {
+      "stages": "stages/",
+      "overlays": "contributions/",
+      "sensors": "sensors/",
+      "tools": "tools/",
+      "knowledge": "knowledge/"
+    },
+    "extras": {
+      "steering": "steering/",
+      "policy": "policy/",
+      "contracts": "contracts/",
+      "third_party": "third_party/",
+      "hooks": [
+        "hooks/qz-platform-guard.json",
+        "hooks/qz-platform-audit.json",
+        "hooks/qz-platform-guard.kiro.hook",
+        "hooks/qz-platform-audit.kiro.hook"
+      ],
+      "ci": "ci/qz-platform.gitlab-ci.yml",
+      "evals": "evals/",
+      "scripts": "scripts/",
+      "docs": "docs/"
+    }
+  }
+}

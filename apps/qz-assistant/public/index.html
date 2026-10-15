@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QualiZeal Assistant</title>
+  <link rel="icon" href="assets/favicon-32.png">
+  <link rel="apple-touch-icon" href="assets/favicon-180.png">
+  <link rel="stylesheet" href="brand.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="qz-header">
+    <img class="logo" src="assets/qualizeal-logo.png" alt="QualiZeal">
+    <span class="product">Assistant</span>
+    <span class="built">Built with the QualiZeal harness</span>
+  </header>
+
+  <main>
+    <section class="chat card" aria-label="Conversation">
+      <ol id="messages" class="messages" aria-live="polite">
+        <li class="msg bot">
+          <div class="bubble">Hello. Ask me about AI-DLC, the harness, approval gates, or how this demo keeps credits low. Press the microphone to talk, and I will talk back.</div>
+        </li>
+      </ol>
+      <form id="ask" class="ask">
+        <label class="sr-only" for="question">Your question</label>
+        <input id="question" name="question" autocomplete="off" maxlength="500" placeholder="Ask a question, or press the mic and speak">
+        <button type="button" id="mic" class="icon" aria-pressed="false" aria-label="Speak your question" title="Speak your question">🎤</button>
+        <button type="submit" class="primary">Ask</button>
+      </form>
+      <div class="controls">
+        <label class="toggle"><input type="checkbox" id="speak" checked> Speak replies</label>
+        <select id="voice" aria-label="Voice"></select>
+        <button type="button" id="stop" class="small">Stop talking</button>
+        <span id="status" class="status" role="status"></span>
+      </div>
+    </section>
+
+    <aside class="card side" aria-label="How this works">
+      <h2>What you are looking at</h2>
+      <ul>
+        <li>Answers come from local knowledge files, ranked on the server. No external model, no API key.</li>
+        <li>Voice in and voice out use the browser's own speech engine. Nothing leaves the laptop but the question text.</li>
+        <li>This app, its test suite and its test scripts were produced through the QualiZeal harness. The handoffs are in <code>observability/</code>, the deliverables in <code>results/</code>.</li>
+      </ul>
+      <h2>Try</h2>
+      <ul class="tries">
+        <li><button type="button" class="try">What is the harness?</button></li>
+        <li><button type="button" class="try">What are the tool tiers?</button></li>
+        <li><button type="button" class="try">How are credits kept low?</button></li>
+        <li><button type="button" class="try">Who approves a gate?</button></li>
+      </ul>
+    </aside>
+  </main>
+
+  <footer>QualiZeal &middot; Assistant demo &middot; data stays on this machine</footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

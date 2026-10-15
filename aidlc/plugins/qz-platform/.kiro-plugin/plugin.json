@@ -1,0 +1,8 @@
+{
+  "name": "aidlc-qz-platform",
+  "version": "1.2.1",
+  "description": "QualiZeal platform guardrails for the AI-DLC workflows on Kiro: policy-driven guard, signed audit chain, framework integrity, contract validation, compliance gate, CI component, evaluations.",
+  "author": {
+    "name": "QualiZeal AI-COE"
+  }
+}

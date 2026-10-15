@@ -1,0 +1,21 @@
+{
+  "$comment": "QualiZeal brand tokens. Blue and red sampled from the official logo files; confirm any additions with marketing.",
+  "color": {
+    "blue": "#0096FF",
+    "blueDark": "#0072C6",
+    "blueSoft": "#E5F3FF",
+    "red": "#F53E5A",
+    "redSoft": "#FDE8EC",
+    "ink": "#14213D",
+    "muted": "#5B6478",
+    "surface": "#F5F8FC",
+    "card": "#FFFFFF",
+    "line": "#DCE3EE",
+    "amber": "#B25E00",
+    "green": "#1A7F4B"
+  },
+  "font": {
+    "family": "\"Segoe UI\", Inter, system-ui, -apple-system, Roboto, Arial, sans-serif"
+  },
+  "radius": "10px"
+}

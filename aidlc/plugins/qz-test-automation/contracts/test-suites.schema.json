@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qz-test-automation/test-suites",
+  "title": "Suites assembled from approved test cases and the existing suite: membership, order, runtime budget and the exact command to run each",
+  "type": "object",
+  "required": ["workItem", "suites"],
+  "additionalProperties": false,
+  "properties": {
+    "workItem": { "type": "string" },
+    "generatedAt": { "type": "string" },
+    "suites": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["id", "name", "kind", "purpose", "members", "command", "estimatedMinutes"], "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "enum": ["smoke", "sanity", "regression", "risk", "change", "nightly", "custom"] },
+          "purpose": { "type": "string" },
+          "members": { "type": "array", "items": { "type": "object", "required": ["ref", "source"], "properties": { "ref": { "type": "string" }, "source": { "enum": ["new", "existing"] }, "level": { "type": "string" }, "priority": { "type": "string" }, "why": { "type": "string" } } } },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "project": { "type": "string" },
+          "grep": { "type": "string" },
+          "command": { "type": "string" },
+          "estimatedMinutes": { "type": "number", "minimum": 0 },
+          "budgetMinutes": { "type": "number" },
+          "overBudget": { "type": "boolean" },
+          "ciParameters": { "type": "object" }
+        }
+      }
+    }
+  }
+}

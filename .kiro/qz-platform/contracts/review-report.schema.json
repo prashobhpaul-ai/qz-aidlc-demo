@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qz/review-report",
+  "title": "Read-only review report",
+  "type": "object",
+  "required": [
+    "workItem",
+    "verdict",
+    "findings",
+    "traceability",
+    "checksRun",
+    "provenance",
+    "deterministicChecks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "workItem": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$|^WI-[0-9A-Za-z-]+$"
+    },
+    "verdict": {
+      "enum": [
+        "merge-recommended",
+        "changes-requested"
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "severity",
+          "file",
+          "rule",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "blocker",
+              "major",
+              "minor",
+              "info"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 5
+          }
+        }
+      }
+    },
+    "traceability": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "acId",
+          "tests",
+          "status"
+        ],
+        "properties": {
+          "acId": {
+            "type": "string"
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "covered",
+              "missing",
+              "manual"
+            ]
+          }
+        }
+      }
+    },
+    "checksRun": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": [
+        "agent"
+      ],
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "deterministicChecks": {
+      "type": "object",
+      "required": [
+        "allPassed",
+        "source"
+      ],
+      "properties": {
+        "allPassed": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "claimLedger": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "claim",
+          "evidence",
+          "status"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string",
+            "minLength": 5
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "verified",
+              "unverified",
+              "contradicted"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

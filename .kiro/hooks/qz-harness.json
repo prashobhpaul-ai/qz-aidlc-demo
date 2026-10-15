@@ -1,0 +1,35 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "qz-harness-session",
+      "trigger": "SessionStart",
+      "description": "Tells every new session where the active harness run is, where handoffs and results go, and that approvals are human-only. Command action: no credits.",
+      "action": { "type": "command", "command": "node harness/run.js hook session" },
+      "timeout": 15
+    },
+    {
+      "name": "qz-harness-trace-writes",
+      "trigger": "PostToolUse",
+      "matcher": "write",
+      "description": "Appends every agent file write to the run trace (observability/<run>/trace.jsonl) with the trace id.",
+      "action": { "type": "command", "command": "node harness/run.js hook tool" },
+      "timeout": 10
+    },
+    {
+      "name": "qz-harness-trace-shell",
+      "trigger": "PostToolUse",
+      "matcher": "shell",
+      "description": "Appends every agent shell command to the run trace.",
+      "action": { "type": "command", "command": "node harness/run.js hook tool" },
+      "timeout": 10
+    },
+    {
+      "name": "qz-harness-turn",
+      "trigger": "Stop",
+      "description": "Marks the end of each agent turn in the trace so model turns per stage can be counted.",
+      "action": { "type": "command", "command": "node harness/run.js hook stop" },
+      "timeout": 10
+    }
+  ]
+}

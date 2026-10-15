@@ -1,0 +1,15 @@
+{
+  "$schema": "../../qz-platform/policy/policy.schema.json",
+  "version": "1.0.0",
+  "$comment": "Team additions merged into the qz-platform guard. Teams may add deny/ask rules, protected paths, secret patterns, hosts and injection wording. They cannot remove a platform deny or add an allow.",
+  "deny": [
+    { "id": "QZD-NO-NPM-ADD", "tool": "shell", "match": "\\bnpm\\s+(i|install|add)\\s+\\S", "message": "The Defect Intake app has no runtime dependencies. Adding an npm package is an architecture decision for a person, not an agent." }
+  ],
+  "ask": [
+    { "id": "ASK-QZD-DATA", "tool": "write", "match": "(^|/)apps/defect-intake/data/", "message": "This changes the stored defect data; a person confirms." },
+    { "id": "ASK-QZD-BRAND", "tool": "write", "match": "(^|/)skills/qz-brand/(assets|tokens)/", "message": "Brand assets and tokens are owned by marketing; a person confirms any change." }
+  ],
+  "write": { "denyPaths": [] },
+  "network": { "allowedHosts": [], "deniedHostPatterns": [] },
+  "injection": []
+}

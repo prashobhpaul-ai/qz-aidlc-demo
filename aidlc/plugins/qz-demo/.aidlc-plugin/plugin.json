@@ -1,0 +1,24 @@
+{
+  "name": "qz-demo",
+  "version": "1.0.0",
+  "description": "Team plugin for the QualiZeal AI-DLC demo: product knowledge and requirements for the Defect Intake web app, QualiZeal brand skill, team rules, test-automation profile and a handoff stage. Depends on qz-platform for guard, audit, contracts and the compliance gate. Everything is local: no MCP servers, no external knowledge calls.",
+  "author": {
+    "name": "QualiZeal AI-COE"
+  },
+  "dependencies": [
+    "core",
+    "qz-platform"
+  ],
+  "aidlc": {
+    "contributes": {
+      "stages": "stages/",
+      "overlays": "contributions/",
+      "knowledge": "knowledge/"
+    },
+    "extras": {
+      "steering": "steering/",
+      "policy": "policy/",
+      "contracts": "contracts/"
+    }
+  }
+}

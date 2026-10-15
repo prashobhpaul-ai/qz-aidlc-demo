@@ -1,0 +1,70 @@
+{
+  "workItem": "QZD-102",
+  "seed": 20261016,
+  "generatedAt": "2026-10-15T14:57:30.191Z",
+  "synthetic": true,
+  "parameters": {
+    "severity": {
+      "generator": "enum",
+      "valid": [
+        "S1",
+        "S2",
+        "S3",
+        "S4"
+      ],
+      "invalid": [
+        {
+          "class": "missing",
+          "value": "<absent>"
+        },
+        {
+          "class": "null",
+          "value": null
+        },
+        {
+          "class": "empty",
+          "value": ""
+        },
+        {
+          "class": "value outside the allowed list",
+          "value": "ZZZ_INVALID"
+        }
+      ]
+    },
+    "breached": {
+      "generator": "enum",
+      "valid": [
+        "true",
+        "false"
+      ],
+      "invalid": [
+        {
+          "class": "value outside the allowed list",
+          "value": "ZZZ_INVALID"
+        }
+      ]
+    }
+  },
+  "records": [
+    {
+      "severity": "S1",
+      "breached": "false"
+    },
+    {
+      "severity": "S1",
+      "breached": "true"
+    },
+    {
+      "severity": "S2",
+      "breached": "true"
+    },
+    {
+      "severity": "S3",
+      "breached": "false"
+    },
+    {
+      "severity": "S2",
+      "breached": "false"
+    }
+  ]
+}

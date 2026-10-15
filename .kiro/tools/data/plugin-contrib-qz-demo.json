@@ -1,0 +1,14 @@
+{
+  "code-generation": {
+    "sensors": [
+      "qz-platform-contracts"
+    ],
+    "fragments": [
+      {
+        "anchor": "after-step:4",
+        "order": 100,
+        "hash": "6588795a"
+      }
+    ]
+  }
+}

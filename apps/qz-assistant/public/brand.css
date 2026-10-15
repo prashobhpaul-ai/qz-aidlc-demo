@@ -1,0 +1,20 @@
+/* QualiZeal brand tokens. Blue and red sampled from the official logo files. */
+:root {
+  --qz-blue: #0096FF;
+  --qz-blue-dark: #0072C6;
+  --qz-blue-soft: #E5F3FF;
+  --qz-red: #F53E5A;
+  --qz-red-soft: #FDE8EC;
+  --qz-ink: #14213D;
+  --qz-muted: #5B6478;
+  --qz-surface: #F5F8FC;
+  --qz-card: #FFFFFF;
+  --qz-line: #DCE3EE;
+  --qz-amber: #B25E00;
+  --qz-amber-soft: #FFF3E0;
+  --qz-green: #1A7F4B;
+  --qz-green-soft: #E6F4EC;
+  --qz-radius: 10px;
+  --qz-shadow: 0 1px 2px rgba(20, 33, 61, .06), 0 4px 16px rgba(20, 33, 61, .06);
+  --qz-font: "Segoe UI", Inter, system-ui, -apple-system, Roboto, Arial, sans-serif;
+}

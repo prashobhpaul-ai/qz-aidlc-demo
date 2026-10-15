@@ -1,0 +1,15 @@
+{
+  "name": "qz-defect-intake",
+  "version": "1.0.0",
+  "description": "QualiZeal Defect Intake - log defects, see them in one list, move them through triage. Built through the QualiZeal AI-DLC workflow.",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "reset-data": "node src/defects/seed.js --write"
+  }
+}

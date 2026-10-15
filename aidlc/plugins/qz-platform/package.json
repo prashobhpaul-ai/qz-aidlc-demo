@@ -1,0 +1,13 @@
+{
+  "name": "plugin-qz-platform",
+  "version": "1.2.1",
+  "private": true,
+  "description": "AI-DLC workflow plugin: QualiZeal platform guardrails on Kiro.",
+  "type": "module",
+  "scripts": {
+    "test": "bun test"
+  },
+  "engines": {
+    "bun": ">=1.0.0"
+  }
+}

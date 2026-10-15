@@ -1,0 +1,61 @@
+{
+  "workItem": "QZD-1234",
+  "title": "Show the rating engine's fee description on each quote charge",
+  "source": {
+    "type": "jira",
+    "ref": "QZD-1234"
+  },
+  "stories": [
+    {
+      "id": "S1",
+      "title": "Fee description returned with each charge",
+      "asA": "Support engineer logging a defect",
+      "iWant": "each fee in the quote to carry the description the rating engine already returns",
+      "soThat": "I can explain the charge to the shipper without looking it up",
+      "repos": [
+        "defect-intake-api",
+        "defect-intake-e2e"
+      ],
+      "acceptanceCriteria": [
+        {
+          "id": "S1-AC1",
+          "given": "the rating engine returns a fee with a description",
+          "when": "a quote is requested through the pricing UX API",
+          "then": "the matching charge in the response contains that description unchanged",
+          "testLevel": "api"
+        },
+        {
+          "id": "S1-AC2",
+          "given": "the rating engine returns a fee without a description",
+          "when": "a quote is requested",
+          "then": "the charge is returned with an empty description and no error",
+          "testLevel": "api"
+        },
+        {
+          "id": "S1-AC3",
+          "given": "the response transformer change",
+          "when": "unit tests run against the golden-file fixtures",
+          "then": "all existing golden files still match and the new field appears only where expected",
+          "testLevel": "unit"
+        }
+      ]
+    }
+  ],
+  "openQuestions": [
+    "Should the description be truncated for the Rate Quote screen? Owner: product owner"
+  ],
+  "assumptions": [
+    "The rating engine already returns the description field in the current response"
+  ],
+  "outOfScope": [
+    "Displaying the description on the Rate Quote screen (separate story)"
+  ],
+  "provenance": {
+    "agent": "qz-aidlc",
+    "runId": "example",
+    "sources": [
+      "QZD-1234 (Jira, read-only)",
+      "defect-intake-api"
+    ]
+  }
+}

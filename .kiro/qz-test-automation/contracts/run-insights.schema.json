@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qz-test-automation/run-insights",
+  "title": "What a test run means: outcome per test with honest status, failure clusters by root-cause signature, flaky tests, and coverage of the acceptance criteria",
+  "type": "object",
+  "required": ["runId", "report", "summary", "tests", "clusters"],
+  "additionalProperties": false,
+  "properties": {
+    "runId": { "type": "string" },
+    "workItem": { "type": "string" },
+    "report": { "type": "string" },
+    "generatedAt": { "type": "string" },
+    "summary": { "type": "object", "required": ["total", "passed", "failed", "flaky", "skipped"], "properties": { "total": { "type": "integer" }, "passed": { "type": "integer" }, "failed": { "type": "integer" }, "flaky": { "type": "integer" }, "skipped": { "type": "integer" }, "durationMs": { "type": "number" }, "passRate": { "type": "number" } } },
+    "tests": { "type": "array", "items": { "type": "object", "required": ["title", "file", "status"], "properties": { "title": { "type": "string" }, "file": { "type": "string" }, "project": { "type": "string" }, "xrayKey": { "type": "string" }, "status": { "enum": ["passed", "failed", "flaky", "skipped", "timedOut", "interrupted"] }, "retries": { "type": "integer" }, "durationMs": { "type": "number" }, "errorClass": { "type": "string" }, "signature": { "type": "string" } } } },
+    "clusters": { "type": "array", "items": { "type": "object", "required": ["signature", "errorClass", "count", "tests"], "properties": { "signature": { "type": "string" }, "errorClass": { "type": "string" }, "count": { "type": "integer" }, "sample": { "type": "string" }, "tests": { "type": "array", "items": { "type": "string" } }, "likelyCause": { "type": "string" } } } },
+    "acCoverage": { "type": "object" }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qz/approval-record",
+  "title": "Human gate decision (written by hooks/qz_gate only)",
+  "type": "object",
+  "required": [
+    "workItem",
+    "gate",
+    "decision",
+    "artifact",
+    "sha256",
+    "approver",
+    "channel",
+    "rationale",
+    "decidedAt",
+    "latencySeconds",
+    "hmac"
+  ],
+  "properties": {
+    "workItem": {
+      "type": "string"
+    },
+    "gate": {
+      "enum": [
+        "G1",
+        "G1b",
+        "G2",
+        "G3",
+        "G4"
+      ]
+    },
+    "decision": {
+      "enum": [
+        "approved",
+        "rejected"
+      ]
+    },
+    "artifact": {
+      "type": "string"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "approver": {
+      "type": "string"
+    },
+    "channel": {
+      "enum": [
+        "chat",
+        "terminal"
+      ]
+    },
+    "agentAtDecision": {
+      "type": "string"
+    },
+    "rationale": {
+      "type": "string"
+    },
+    "reasonCode": {
+      "enum": [
+        "wrong-evidence",
+        "missing-option",
+        "wrong-standard",
+        "wrong-judgement",
+        "other",
+        null
+      ]
+    },
+    "decidedAt": {
+      "type": "string"
+    },
+    "latencySeconds": {
+      "type": "number"
+    },
+    "hmac": {
+      "type": "string"
+    }
+  }
+}

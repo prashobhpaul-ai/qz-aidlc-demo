@@ -1,0 +1,16 @@
+{
+  "G1": {
+    "name": "G1 plan approved",
+    "approvedBy": "Tech Lead",
+    "approvedAt": "2026-10-15T19:57:21.150Z",
+    "afterStage": "requirements",
+    "requester": "Delivery manager"
+  },
+  "G2": {
+    "name": "G2 release readiness",
+    "approvedBy": "Engineering Lead",
+    "approvedAt": "2026-10-15T19:58:01.933Z",
+    "afterStage": "compliance",
+    "requester": "Delivery manager"
+  }
+}

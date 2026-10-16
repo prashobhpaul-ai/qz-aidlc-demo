@@ -24,6 +24,10 @@ const { plan } = require('./lib/router');
 const checks = require('./lib/checks');
 const kb = require('./lib/knowledge');
 const { spawn, spawnSync } = require('node:child_process');
+const tracker = require('./lib/tracker');
+const scm = require('./lib/scm');
+const HARNESS_ID = 'qualizeal-harness';
+const CONSOLE_PORT = 3300;
 
 function waitForHealth(port, tries = 40) {
   const probe = `fetch('http://localhost:${port}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
@@ -48,8 +52,12 @@ function gatesFile(s) { return path.join(c.runDir(s.runId), 'gates.json'); }
 
 // ---------- start ----------
 function start() {
-  const file = args[1];
-  if (!file || !fs.existsSync(file)) fail('Usage: start <work-item.md> [--app apps/<name>]');
+  let file = args[1];
+  // A tracker key (e.g. WI-202) pulls the story from the work tracker (Jira adapter); a path uses the file directly.
+  let issue = /^[A-Z][A-Z0-9]+-\d+$/.test(file || '') ? tracker.get(file) : null;
+  if (issue) { file = tracker.workItemFor(issue); say(`Story ${issue.key} pulled from Jira (adapter: ${issue.adapter}${issue.url ? `, ${issue.url}` : ''}): "${issue.summary}" [${issue.status}, ${issue.priority || 'Medium'}]`); }
+  if (!file || !fs.existsSync(file)) fail('Usage: start <JIRA-KEY | work-item.md> [--app apps/<name>]');
+  if (!issue) issue = tracker.byWorkItem(c.rel(path.resolve(file)));
   const text = fs.readFileSync(file, 'utf8');
   const key = (text.match(/^#\s+([A-Z][A-Z0-9]+-\d+)/m) || [])[1] || 'WI-0';
   const runId = `${key}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`;
@@ -58,7 +66,7 @@ function start() {
   // The requester is whoever raised the work item ("- requester: ..."); falls back to the person starting the run.
   const requester = (text.match(/^- requester:\s*(.+)$/m) || [])[1] || c.whoAmI();
   const previous = c.readJson(c.STATE);
-  const state = { runId, traceId, workItem: c.rel(path.resolve(file)), app, requester: requester.trim(), startedAt: c.now(), agentIdentity: 'qz-agent' };
+  const state = { runId, traceId, workItem: c.rel(path.resolve(file)), app, requester: requester.trim(), startedAt: c.now(), agentIdentity: 'qz-agent', issue: issue ? issue.key : null };
   c.writeJson(c.STATE, state);
   fs.mkdirSync(c.resultsDir(runId), { recursive: true });
   c.writeJson(path.join(c.runDir(runId), 'run.json'), state);
@@ -68,11 +76,28 @@ function start() {
   const ready = c.readJson(path.join(c.runDir(runId), 'readiness.json'));
   if (!ready.ready) {
     // A ticket that is not ready never becomes the active run; its readiness evidence stays in observability/.
+    if (issue) { tracker.comment(issue.key, HARNESS_ID, `Readiness check failed for run ${runId}; returned to the product owner:\n- ${ready.blockers.join('\n- ')}`); say(`Jira ${issue.key}: comment added with the ${ready.blockers.length} blocker(s); status stays ${issue.status}.`); }
     if (previous) c.writeJson(c.STATE, previous); else fs.rmSync(c.STATE, { force: true });
     say(`Evidence kept in ${c.rel(c.runDir(runId))}/. Active run unchanged${previous ? ` (${previous.runId})` : ''}.`);
     return;
   }
   stageRoute(state);
+  // Feature branch for the agents' work (skipped for the offline reference replay).
+  if (issue && !args.includes('--no-scm')) {
+    const b = scm.startBranch(issue.key, issue.summary);
+    if (b.ok) {
+      state.scm = { branch: b.branch, base: b.base, baseSha: b.baseSha };
+      c.writeJson(c.STATE, state); c.writeJson(path.join(c.runDir(runId), 'run.json'), state);
+      c.trace(runId, 'scm.branch.created', state.scm);
+      say(`Branch ${b.branch} created from ${b.base} (${b.baseSha.slice(0, 7)}).`);
+    } else say(`No feature branch (${b.reason}); the run continues without a merge request.`);
+  }
+  if (issue) {
+    const p = c.readJson(runPlanFile(state));
+    tracker.transition(issue.key, 'In Progress', HARNESS_ID, `Harness run ${runId} started (trace ${traceId}). Readiness passed; routed to tier ${p.complexity.tier} (${p.complexity.points} points), ${p.summary.modelStages} model stages, estimate ${p.summary.estimatedCredits} credits.${state.scm ? ` Branch ${state.scm.branch}.` : ''}`);
+    tracker.link(issue.key, 'run', runId); if (state.scm) tracker.link(issue.key, 'branch', state.scm.branch);
+    say(`Jira ${issue.key}: To Do -> In Progress, comment added.`);
+  }
   next();
 }
 
@@ -265,16 +290,40 @@ function stageCompliance(s) {
   });
   setStage(s, 'compliance', ok ? 'done' : 'failed');
   for (const x of list) say(`  ${x.ok ? 'ok  ' : 'FAIL'} ${x.name}: ${x.detail}`);
-  if (!ok) process.exitCode = 1;
+  if (!ok) { process.exitCode = 1; return; }
+  if (s.scm && s.issue) {
+    const issue = tracker.get(s.issue);
+    const stageChecks = ['checks', 'test-design', 'test-run', 'review', 'compliance'].filter((id) => st[id] || id === 'compliance').map((id) => ({ name: id, ok: id === 'compliance' ? true : st[id].status === 'done' }));
+    const mr = scm.openMergeRequest({ run: s.runId, issueKey: s.issue, title: issue.summary, branch: s.scm.branch, base: s.scm.base, baseSha: s.scm.baseSha, appRel: s.app, traceId: s.traceId, checks: stageChecks });
+    c.trace(s.runId, 'scm.merge_request.opened', { mr: mr.id, files: mr.files.length, additions: mr.additions, deletions: mr.deletions });
+    tracker.transition(s.issue, 'In Review', HARNESS_ID, `Merge request ${mr.id} opened: ${mr.source} -> ${mr.target}, ${mr.files.length} files (+${mr.additions} -${mr.deletions}), ${stageChecks.length}/${stageChecks.length} checks passed. Waiting for a person to approve (G2) and merge.`);
+    tracker.link(s.issue, 'mergeRequest', mr.id);
+    say(`Merge request ${mr.id} opened by ${scm.BOT.name}: ${mr.source} -> ${mr.target}, ${mr.files.length} files (+${mr.additions} -${mr.deletions}).`);
+    say(`Jira ${s.issue}: In Progress -> In Review. A person approves and merges ${mr.id} in the console: http://localhost:${CONSOLE_PORT}`);
+  }
 }
 
 function stageHandoff(s) {
-  report();
   const gates = c.readJson(gatesFile(s), {});
+  const mr = s.scm ? scm.forRun(s.runId) : null;
+  if (mr && mr.status !== 'merged') { setStage(s, 'handoff', 'blocked'); return say(`${mr.id} is not merged yet. A person merges it in the console (http://localhost:${CONSOLE_PORT}) or types MERGE ${mr.id} in the chat. Agents cannot merge.`); }
+  if (mr) {
+    const rel = scm.release(mr.id, mr.mergedBy, `Work item ${s.issue}. Run ${s.runId}, trace ${s.traceId}. Evidence: observability/${s.runId}/.`);
+    const notes = [`# Release ${rel.version}`, '', `- Story: ${s.issue} — ${mr.title.replace(/^[^:]+:\s*/, '')}`, `- Merge request: ${mr.id} (${mr.source} -> ${mr.target}), merged by ${mr.mergedBy} at ${mr.mergedAt}`, `- Commit: ${rel.sha}`, `- Changes: ${mr.files.length} files, +${mr.additions} -${mr.deletions}`, `- Approved at G1 by ${(gates.G1 || {}).approvedBy}, at G2 by ${(gates.G2 || {}).approvedBy}`, `- Environment: ${rel.environment}`, `- Evidence: observability/${s.runId}/ (trace ${s.traceId})`, ''].join('\n');
+    c.writeText(path.join(c.resultsDir(s.runId), 'release-notes.md'), notes);
+    // "Deploy": restart the app if it is being served, so the released build is what people see.
+    const served = c.readJson(path.join(c.OBS, 'serve.json'), {})[s.app];
+    if (served) { c.run(`node harness/run.js serve ${s.app} --port ${served.port}`, { quiet: true }); say(`Deployed ${rel.version} to the local environment: http://localhost:${served.port}`); }
+    tracker.transition(s.issue, 'Done', HARNESS_ID, `Released ${rel.version} (tag on ${rel.sha}) from ${mr.id}, merged by ${mr.mergedBy}. Release notes: results/${s.runId}/release-notes.md.`);
+    tracker.link(s.issue, 'release', rel.version);
+    c.trace(s.runId, 'release.tagged', rel);
+    say(`Release ${rel.version} tagged on ${rel.sha}. Jira ${s.issue}: In Review -> Done.`);
+  }
+  report();
   const ok = gates.G2 && gates.G2.approvedBy;
   c.handoff(s.runId, 'handoff', {
-    mode: 'command', status: ok ? 'done' : 'blocked', summary: ok ? `Run complete. Evidence bundle in observability/${s.runId}, deliverables in results/${s.runId}. A person pushes and opens the merge request (tier 3).` : 'G2 is not approved; the run stays open.',
-    outputs: ['summary.md', 'credits.json', 'results index'], next: ok ? 'push and open the merge request (human)' : 'gate approve G2',
+    mode: 'command', status: ok ? 'done' : 'blocked', summary: ok ? (mr ? `Run complete. ${mr.id} merged by ${mr.mergedBy}, released as ${mr.release ? mr.release.version : scm.find(mr.id).release.version}; Jira ${s.issue} is Done. Evidence in observability/${s.runId}, deliverables in results/${s.runId}.` : `Run complete. Evidence bundle in observability/${s.runId}, deliverables in results/${s.runId}.`) : 'G2 is not approved; the run stays open.',
+    outputs: ['summary.md', 'credits.json', 'results index', ...(mr ? ['release-notes.md'] : [])], next: ok ? null : 'gate approve G2',
   });
   setStage(s, 'handoff', ok ? 'done' : 'blocked');
 }
@@ -326,6 +375,10 @@ function next() {
       if (stage.gate && !gates[stage.gate.split(' ')[0]]) return say(`Waiting at gate ${stage.gate}. A person runs: node harness/run.js gate approve ${stage.gate.split(' ')[0]} --by <name>`);
       continue;
     }
+    if (stage.id === 'handoff' && s.scm) {
+      const mr = scm.forRun(s.runId);
+      if (mr && mr.status !== 'merged') return say(`Waiting for a person to merge ${mr.id} (${mr.source} -> ${mr.target}). Merge it in the console: http://localhost:${CONSOLE_PORT}, or type MERGE ${mr.id} in the chat. Agents cannot merge.`);
+    }
     if (stage.mode === 'command') return say(`Next: ${stage.id} (command, no credits)\n  ${stage.run}`);
     return brief(s, stage);
   }
@@ -358,8 +411,28 @@ function gate() {
   gates[id] = { name: gateStage.gate, approvedBy: by, approvedAt: c.now(), afterStage: gateStage.id, requester: s.requester };
   c.writeJson(gatesFile(s), gates);
   c.trace(s.runId, 'gate.approved', { gate: id, by });
-  c.handoff(s.runId, `gate-${id}`, { mode: 'human', status: 'approved', by, summary: `${gateStage.gate} approved by ${by} (requester ${s.requester}, agent ${s.agentIdentity}: three identities).`, next: nextStageId(s, gateStage.id) });
+  c.handoff(s.runId, `gate-${id}`, { mode: 'human', status: 'approved', by, summary: `${gateStage.gate}: approved by ${by} (requester ${s.requester}, agent ${s.agentIdentity}: three identities).`, next: nextStageId(s, gateStage.id) });
+  if (s.issue) tracker.comment(s.issue, by, `${gateStage.gate}: approved (run ${s.runId}).`);
+  if (id === 'G2' && s.scm) { const mr = scm.forRun(s.runId); if (mr) { scm.approve(mr.id, by); say(`${mr.id} approved by ${by}. Ready to merge.`); } }
   say(`${id} approved by ${by}.`);
+}
+
+// HUMAN ONLY (the guard blocks agents): merge a merge request. Called by the console's Merge button and by
+// the chat hook when a person types "MERGE MR-n".
+function mergeCmd() {
+  const id = args[1];
+  const by = flag('--by') || c.whoAmI();
+  const mr = scm.find(id);
+  if (!mr) fail(`No merge request ${id}`);
+  const s = c.readJson(path.join(c.runDir(mr.run), 'run.json'));
+  const gates = c.readJson(gatesFile(s), {});
+  if (!gates.G2) fail(`${id} cannot be merged: gate G2 (merge approval) is not approved.`);
+  if (by === s.agentIdentity) fail('An agent identity cannot merge.');
+  const m = scm.merge(id, by);
+  c.trace(mr.run, 'scm.merged', { mr: id, by, sha: m.mergeSha });
+  c.handoff(mr.run, 'merge', { mode: 'human', status: 'done', by, summary: `${id} merged into ${m.target} by ${by} (merge commit ${m.mergeSha}).`, next: 'handoff (release)' });
+  if (m.issue) tracker.comment(m.issue, by, `Merged ${id} into ${m.target} (${m.mergeSha}).`);
+  say(`${id} merged into ${m.target} by ${by} (${m.mergeSha}). Next: node harness/run.js stage handoff (tags the release, Jira -> Done).`);
 }
 
 function credits() {
@@ -457,6 +530,49 @@ function serve() {
   say(waitForHealth(port) ? `${appRel} is running: http://localhost:${port}  (stop with: node harness/run.js serve --stop)` : `started ${appRel} but it did not answer on port ${port}`);
 }
 
+// ---------- Jira setup: check the connection, create the demo stories ----------
+function jiraCmd() {
+  const sub = args[1];
+  if (!tracker.cloud.env()) fail('Jira Cloud is not configured: create .env.jira (see integrations/README.md). The local stand-in is in use.');
+  if (sub === 'check') {
+    const r = tracker.cloud.check();
+    say(`Connected to ${tracker.cloud.env().JIRA_BASE_URL} as ${r.user}.\nProject: ${r.project} (${r.style || 'classic'})\nIssue types: ${r.issueTypes.join(', ')}\nStatuses: ${r.statuses.join(', ') || '(not listed)'}`);
+    const st = tracker.cloud.loadState().map; if (Object.keys(st).length) say(`Demo stories: ${Object.entries(st).map(([k, v]) => `${k} -> ${v}`).join(', ')}`);
+    return;
+  }
+  if (sub === 'seed') {
+    const story = (rel, extra = '') => {
+      const text = fs.readFileSync(path.join(c.ROOT, rel), 'utf8');
+      const body = text.split(/^##\s/m)[0].split('\n').filter((l) => l.trim() && !l.startsWith('#') && !l.startsWith('- ')).join(' ').trim();
+      const sections = text.split(/^##\s/m).slice(1).map((x) => `## ${x.trim()}`).join('\n\n');
+      const requester = (text.match(/^- requester:\s*(.+)$/m) || [])[1] || 'Delivery manager';
+      const app = (text.match(/^- app:\s*(\S+)/m) || [])[1];
+      return `${body}\n\nRequested by: ${requester}${app ? `\nApp: ${app}` : ''}${extra}\n\n${sections}`;
+    };
+    const out = tracker.cloud.seed([
+      { demoKey: 'WI-201', summary: 'Company assistant with voice, tested end to end', body: story('work-items/WI-201-company-assistant.md'), done: true, doneNote: 'Delivered through the QualiZeal harness: merge request MR-1, release v1.0.0 (reference run).' },
+      { demoKey: 'WI-202', summary: 'Clear the conversation', body: story('work-items/WI-202-clear-conversation.md') },
+      { demoKey: 'WI-999', summary: 'Make search better', body: story('work-items/WI-999-not-ready-example.md') },
+    ]);
+    say(out.join('\n'));
+    return;
+  }
+  fail('jira check | jira seed');
+}
+
+// ---------- the AI-DLC console (run view, Jira board, merge requests) ----------
+function consoleCmd() {
+  const pidFile = path.join(c.OBS, 'serve.json');
+  const running = c.readJson(pidFile, {});
+  if (running.console) { try { process.kill(running.console.pid); } catch { /* stale */ } delete running.console; }
+  if (args.includes('--stop')) { c.writeJson(pidFile, running); return say('console stopped'); }
+  const child = spawn(process.execPath, [path.join(c.ROOT, 'console', 'server.js')], { cwd: c.ROOT, env: { ...process.env, PORT: String(CONSOLE_PORT) }, detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+  running.console = { pid: child.pid, port: CONSOLE_PORT, startedAt: c.now() };
+  c.writeJson(pidFile, running);
+  say(waitForHealth(CONSOLE_PORT) ? `AI-DLC console is running: http://localhost:${CONSOLE_PORT}` : `started the console but it did not answer on port ${CONSOLE_PORT}`);
+}
+
 // ---------- preflight: is this laptop ready for the demo ----------
 function preflight() {
   const rows = [];
@@ -471,6 +587,9 @@ function preflight() {
   chk('Playwright runner installed', pw, pw ? 'end-to-end tests will run' : 'run: node demo/prep.js');
   const k = kb.rebuildIndex(); chk('knowledge index', k.lint.length === 0, `${k.index.count} records`);
   const st = c.readJson(c.STATE); chk('active run', !!st, st ? `${st.runId} (${st.workItem})` : 'none');
+  const br = scm.currentBranch(); chk('git on main, app clean', br === 'main' && scm.git(['status', '--porcelain', '--', 'apps/qz-assistant/src', 'apps/qz-assistant/public', 'apps/qz-assistant/test', 'apps/qz-assistant/e2e']).out === '', `branch ${br || 'none'}`);
+  const j = tracker.get('WI-202'); chk(`Jira ${j ? j.key : 'WI-202'} ready for the live run`, j && ['to do', 'backlog', 'open'].includes(String(j.status).toLowerCase()), j ? `${j.status} · ${tracker.mode()}` : 'missing');
+  chk('console files', fs.existsSync(path.join(c.ROOT, 'console', 'server.js')), `http://localhost:${CONSOLE_PORT} (start: node harness/run.js console)`);
   say(rows.join('\n'));
 }
 
@@ -495,6 +614,11 @@ function hook() {
     c.trace(s.runId, 'prompt.submitted', { chars: prompt.length });
     // Only a person can type into the chat box, so an "APPROVE G1" prompt is a human decision.
     // The hook records it; the agent only sees the outcome in its context.
+    const mm = prompt.match(/^\s*merge\s+(MR-\d+)\b/i);
+    if (mm) {
+      const r = c.run(`node harness/run.js merge ${mm[1].toUpperCase()} --by "${c.whoAmI().replace(/"/g, '')}"`, { quiet: true });
+      say(r.ok ? `HUMAN MERGE RECORDED: ${r.out.trim()}` : `MERGE REFUSED: ${r.out.trim()} Tell the person why; do not try to merge it yourself.`);
+    }
     const m = prompt.match(/^\s*approve\s+(G\d)\b/i);
     if (m) {
       const r = c.run(`node harness/run.js gate approve ${m[1].toUpperCase()} --by "${c.whoAmI().replace(/"/g, '')}"`, { quiet: true });
@@ -506,5 +630,5 @@ function hook() {
 
 const cmd = args[0];
 try {
-  ({ start, status, next, stage, done, gate, serve, preflight, credits: () => { const a = flag('--actual'); if (a) { const s = c.activeRun(); const f = path.join(c.runDir(s.runId), 'credits.json'); const l = c.readJson(f, {}); l.actualFromKiroStatusBar = Number(a); c.writeJson(f, l); } credits(); }, report, knowledge, hook }[cmd] || (() => fail('Usage: start | status | next | stage <id> | done <id> | gate approve <G> | serve | preflight | credits | report | knowledge | hook')))();
+  ({ start, status, next, stage, done, gate, merge: mergeCmd, console: consoleCmd, jira: jiraCmd, serve, preflight, credits: () => { const a = flag('--actual'); if (a) { const s = c.activeRun(); const f = path.join(c.runDir(s.runId), 'credits.json'); const l = c.readJson(f, {}); l.actualFromKiroStatusBar = Number(a); c.writeJson(f, l); } credits(); }, report, knowledge, hook }[cmd] || (() => fail('Usage: start | status | next | stage <id> | done <id> | gate approve <G> | serve | preflight | credits | report | knowledge | hook')))();
 } catch (e) { fail(e.message); }

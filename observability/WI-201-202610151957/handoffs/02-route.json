@@ -1,0 +1,26 @@
+{
+  "traceId": "WI-201:e3bd4660",
+  "run": "WI-201-202610151957",
+  "workItem": "work-items/WI-201-company-assistant.md",
+  "stage": "route",
+  "seq": 2,
+  "at": "2026-10-15T19:57:20.007Z",
+  "mode": "command",
+  "model": null,
+  "tier": null,
+  "status": "done",
+  "summary": "Complexity 18.5 points -> tier L (mvp). 8 command stages, 5 model stages, 0 skipped. Estimated 17.7 credits (all-model path about 156).",
+  "inputs": [
+    "work-items/WI-201-company-assistant.md",
+    "harness/models.json"
+  ],
+  "outputs": [
+    "run-plan.json",
+    ".kiro/agents/qz-*.md",
+    ".kiro/qz-platform/integrity.json (refreshed)"
+  ],
+  "checks": [],
+  "next": "requirements",
+  "openPoints": [],
+  "by": "harness"
+}

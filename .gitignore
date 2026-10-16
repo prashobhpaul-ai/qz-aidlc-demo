@@ -94,3 +94,7 @@ apps/*/node_modules/
 apps/*/test-results/
 apps/*/playwright-report/
 observability/active-run.json
+
+# Jira Cloud connection (token) and the harness's local bookkeeping for it
+.env.jira
+integrations/jira-cloud/

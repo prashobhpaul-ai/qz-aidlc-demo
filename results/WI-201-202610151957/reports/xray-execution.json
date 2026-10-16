@@ -1,0 +1,15 @@
+{
+  "info": {
+    "summary": "Run run-2026-10-15T19-57-55-853Z",
+    "description": "Generated locally by qz-ta results; import with the Xray execution import. Flaky = passed on retry (noted in the comment).",
+    "startDate": "2026-10-15T19:57:55.905Z",
+    "finishDate": "2026-10-15T19:57:55.905Z"
+  },
+  "tests": [
+    {
+      "testKey": "WI-201",
+      "status": "PASSED",
+      "comment": "9 run(s); passed"
+    }
+  ]
+}

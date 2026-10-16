@@ -12,7 +12,7 @@
   "stages": [
     { "id": "readiness", "phase": "inception", "mode": "command", "run": "node harness/run.js stage readiness", "produces": "readiness report", "gate": null },
     { "id": "route", "phase": "inception", "mode": "command", "run": "node harness/run.js stage route", "produces": "run plan: tier, model per stage, scope", "gate": null },
-    { "id": "requirements", "phase": "inception", "mode": "model", "role": "analyst", "tierPolicy": { "S": "S", "M": "M", "L": "M" }, "produces": "stories and acceptance criteria", "gate": "G1 plan approved" },
+    { "id": "requirements", "phase": "inception", "mode": "model", "role": "analyst", "tierPolicy": { "S": "S", "M": "M", "L": "M" }, "produces": "stories and acceptance criteria", "gate": "G1 plan approval" },
     { "id": "design", "phase": "inception", "mode": "model", "role": "architect", "tierPolicy": { "S": "skip", "M": "M", "L": "L" }, "produces": "design note and task list", "gate": null },
     { "id": "test-design", "phase": "construction", "mode": "command", "run": "node harness/run.js stage test-design", "produces": "test basis, cases, coverage, suites (qz-test-automation)", "gate": null },
     { "id": "build", "phase": "construction", "mode": "model", "role": "developer", "tierPolicy": { "S": "S", "M": "M", "L": "M" }, "produces": "code and unit tests", "gate": null },
@@ -21,7 +21,7 @@
     { "id": "test-finish", "phase": "construction", "mode": "model", "role": "automation", "tierPolicy": { "S": "S", "M": "S", "L": "M" }, "produces": "skeleton TODOs filled with real calls", "gate": null },
     { "id": "test-run", "phase": "construction", "mode": "command", "run": "node harness/run.js stage test-run", "produces": "test run report (unit + e2e when Playwright is installed)", "gate": null },
     { "id": "review", "phase": "construction", "mode": "model", "role": "reviewer", "tierPolicy": { "S": "skip", "M": "S", "L": "M" }, "produces": "review findings (critical blocks)", "gate": null },
-    { "id": "compliance", "phase": "construction", "mode": "command", "run": "node harness/run.js stage compliance", "produces": "qz-platform compliance report, audit chain verified, separation of duties", "gate": "G2 release readiness" },
+    { "id": "compliance", "phase": "construction", "mode": "command", "run": "node harness/run.js stage compliance", "produces": "qz-platform compliance report, audit chain verified, separation of duties", "gate": "G2 merge approval" },
     { "id": "handoff", "phase": "operations", "mode": "command", "run": "node harness/run.js stage handoff", "produces": "run summary, results index, evidence bundle", "gate": null }
   ]
 }

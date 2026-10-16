@@ -1,0 +1,200 @@
+{
+  "workItem": "WI-201",
+  "title": "Company assistant with voice, tested end to end",
+  "source": {
+    "kind": "story-md",
+    "path": "work-items/WI-201-company-assistant.md",
+    "sha256": "7ed6ae80d05cfb5ac4bc7c7902cc3634fb7fe76a29a84d464a7055e1d178d95c"
+  },
+  "story": {
+    "asA": "QualiZeal employee",
+    "iWant": "a new assistant web app that answers questions about how we deliver with AI and that I can talk to",
+    "soThat": "anyone can learn the method without reading the documents",
+    "description": "- app: apps/qz-assistant\n- requester: Delivery manager\n\nAs a QualiZeal employee, I want a new assistant web app that answers questions about how we deliver with AI and that I can talk to, so that anyone can learn the method without reading the documents.\n\nThe work has four parts, delivered together: the chatbot, voice in and out, a test suite, and automated test scripts that run against the app."
+  },
+  "acceptanceCriteria": [
+    {
+      "id": "AC-1",
+      "text": "Given the assistant page, When I type a question about AI-DLC, the harness, gates or credits and submit, Then an answer from the local knowledge files appears within 2 seconds with its source titles.",
+      "kind": "gwt",
+      "negative": false,
+      "given": [
+        "the assistant page"
+      ],
+      "when": [
+        "I type a question about AI-DLC, the harness, gates or credits and submit"
+      ],
+      "then": [
+        "an answer from the local knowledge files appears within 2 seconds with its source titles"
+      ]
+    },
+    {
+      "id": "AC-2",
+      "text": "Given a question the knowledge does not cover, When I submit it, Then the assistant says it does not have that knowledge and suggests what it can answer, and no source is shown.",
+      "kind": "gwt",
+      "negative": false,
+      "given": [
+        "a question the knowledge does not cover"
+      ],
+      "when": [
+        "I submit it"
+      ],
+      "then": [
+        "the assistant says it does not have that knowledge and suggests what it can answer, and no source is shown"
+      ]
+    },
+    {
+      "id": "AC-3",
+      "text": "Given the API, When a client calls POST /api/chat with a question of fewer than 2 characters or more than 500, Then the API returns 400 with error code VALIDATION_FAILED.",
+      "kind": "gwt",
+      "negative": true,
+      "given": [
+        "the API"
+      ],
+      "when": [
+        "a client calls POST /api/chat with a question of fewer than 2 characters or more than 500"
+      ],
+      "then": [
+        "the API returns 400 with error code VALIDATION_FAILED"
+      ]
+    },
+    {
+      "id": "AC-4",
+      "text": "Given \"Speak replies\" is on, When an answer arrives, Then the browser reads the answer aloud using speech synthesis, and a Stop button silences it.",
+      "kind": "gwt",
+      "negative": false,
+      "given": [
+        "\"Speak replies\" is on"
+      ],
+      "when": [
+        "an answer arrives"
+      ],
+      "then": [
+        "the browser reads the answer aloud using speech synthesis, and a Stop button silences it"
+      ]
+    },
+    {
+      "id": "AC-5",
+      "text": "Given a browser with speech recognition, When I press the microphone and speak, Then the recognised text is submitted as my question and the reply is spoken back.",
+      "kind": "gwt",
+      "negative": false,
+      "given": [
+        "a browser with speech recognition"
+      ],
+      "when": [
+        "I press the microphone and speak"
+      ],
+      "then": [
+        "the recognised text is submitted as my question and the reply is spoken back"
+      ]
+    },
+    {
+      "id": "AC-6",
+      "text": "Given the page, When speech recognition is not available, Then the microphone button is disabled with a title explaining why, and typing still works.",
+      "kind": "gwt",
+      "negative": false,
+      "given": [
+        "the page"
+      ],
+      "when": [
+        "speech recognition is not available"
+      ],
+      "then": [
+        "the microphone button is disabled with a title explaining why, and typing still works"
+      ]
+    },
+    {
+      "id": "AC-7",
+      "text": "Given the API, When a client calls GET /api/transcript, Then the last 50 turns are returned with time, question, whether it was answered and whether it came by voice.",
+      "kind": "gwt",
+      "negative": false,
+      "given": [
+        "the API"
+      ],
+      "when": [
+        "a client calls GET /api/transcript"
+      ],
+      "then": [
+        "the last 50 turns are returned with time, question, whether it was answered and whether it came by voice"
+      ]
+    },
+    {
+      "id": "AC-8",
+      "text": "Given the finished app, When the test suite runs, Then every acceptance criterion here is covered by at least one test named after it, and the run report is stored in results.",
+      "kind": "gwt",
+      "negative": false,
+      "given": [
+        "the finished app"
+      ],
+      "when": [
+        "the test suite runs"
+      ],
+      "then": [
+        "every acceptance criterion here is covered by at least one test named after it, and the run report is stored in results"
+      ]
+    }
+  ],
+  "parameters": [],
+  "interfaces": [
+    {
+      "kind": "endpoint",
+      "name": "POST /api/chat",
+      "method": "POST",
+      "path": "/api/chat",
+      "auth": true,
+      "createsData": true
+    },
+    {
+      "kind": "endpoint",
+      "name": "GET /api/transcript",
+      "method": "GET",
+      "path": "/api/transcript",
+      "auth": true,
+      "createsData": false
+    },
+    {
+      "kind": "endpoint",
+      "name": "GET /api/health",
+      "method": "GET",
+      "path": "/api/health",
+      "auth": true,
+      "createsData": false
+    },
+    {
+      "kind": "endpoint",
+      "name": "GET /api/meta",
+      "method": "GET",
+      "path": "/api/meta",
+      "auth": true,
+      "createsData": false
+    },
+    {
+      "kind": "screen",
+      "name": "Assistant"
+    }
+  ],
+  "risks": [
+    {
+      "id": "R-1",
+      "area": "browser media and permissions",
+      "likelihood": 2,
+      "impact": 2,
+      "note": "keyword rule",
+      "acIds": [
+        "AC-4",
+        "AC-5",
+        "AC-6",
+        "AC-7"
+      ]
+    }
+  ],
+  "clarifications": [],
+  "provenance": {
+    "agent": "qz-test-automation-analyst-agent",
+    "tool": "qz-ta intake (qz-test-automation)",
+    "sources": [
+      "WI-201-company-assistant.md"
+    ],
+    "generatedAt": "2026-10-15T19:57:22.369Z"
+  }
+}

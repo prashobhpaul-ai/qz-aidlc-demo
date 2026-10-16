@@ -1,0 +1,250 @@
+{
+  "adapter": "scm-local (git)",
+  "repository": "qualizeal/qz-assistant",
+  "$comment": "Local stand-in for GitHub/GitLab merge requests. Branches, commits, merges and tags are real git in this repository.",
+  "mergeRequests": [
+    {
+      "id": "MR-1",
+      "iid": 1,
+      "run": "WI-201-202610160759",
+      "issue": "WI-201",
+      "title": "WI-201: Company assistant with voice, tested end to end",
+      "replayed": true,
+      "source": "feature/WI-201-company-assistant-with-voice-tested-end-to-end",
+      "target": "main",
+      "author": "qualizeal-harness[bot]",
+      "createdAt": "2026-10-16T07:59:39.199Z",
+      "updatedAt": "2026-10-16T07:59:39.199Z",
+      "status": "merged",
+      "mergedBy": "Engineering Lead",
+      "mergedAt": "2026-10-16T07:59:39.199Z",
+      "mergeSha": "reference",
+      "approvals": [
+        {
+          "by": "Engineering Lead",
+          "at": "2026-10-16T07:59:39.199Z"
+        }
+      ],
+      "traceId": "WI-201:83e8999a",
+      "checks": [
+        {
+          "name": "checks",
+          "ok": true
+        },
+        {
+          "name": "test-design",
+          "ok": true
+        },
+        {
+          "name": "test-run",
+          "ok": true
+        },
+        {
+          "name": "review",
+          "ok": true
+        },
+        {
+          "name": "compliance",
+          "ok": true
+        }
+      ],
+      "files": [
+        {
+          "path": "apps/qz-assistant/e2e/constants/questions.ts",
+          "additions": 9,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/e2e/fixtures/appFixtures.ts",
+          "additions": 15,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/e2e/pages/assistantPage.ts",
+          "additions": 46,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/e2e/services/chatService.ts",
+          "additions": 18,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/e2e/tests/api/chat.api.spec.ts",
+          "additions": 33,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/e2e/tests/ui/assistant.ui.spec.ts",
+          "additions": 38,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/knowledge/01-aidlc.md",
+          "additions": 14,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/knowledge/02-harness.md",
+          "additions": 20,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/knowledge/03-credits-and-models.md",
+          "additions": 11,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/knowledge/04-quality.md",
+          "additions": 14,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/knowledge/05-about-qualizeal.md",
+          "additions": 11,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/package-lock.json",
+          "additions": 64,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/package.json",
+          "additions": 18,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/playwright.config.ts",
+          "additions": 25,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/app.js",
+          "additions": 120,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/assets/favicon-180.png",
+          "additions": 57,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/assets/favicon-32.png",
+          "additions": 8,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/assets/qualizeal-logo.png",
+          "additions": 516,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/assets/qualizeal-mark.png",
+          "additions": 228,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/brand.css",
+          "additions": 21,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/index.html",
+          "additions": 61,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/public/styles.css",
+          "additions": 48,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/qz-ta-profile.json",
+          "additions": 161,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/src/app.js",
+          "additions": 44,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/src/chat/engine.js",
+          "additions": 62,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/src/chat/knowledge.js",
+          "additions": 34,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/src/chat/routes.js",
+          "additions": 25,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/src/lib/http.js",
+          "additions": 46,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/src/lib/static.js",
+          "additions": 29,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/src/server.js",
+          "additions": 9,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/test/api.test.js",
+          "additions": 96,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/test/engine.test.js",
+          "additions": 58,
+          "deletions": 0
+        },
+        {
+          "path": "apps/qz-assistant/test/helpers.js",
+          "additions": 19,
+          "deletions": 0
+        }
+      ],
+      "additions": 1978,
+      "deletions": 0,
+      "commits": [
+        {
+          "sha": "reference",
+          "author": "qualizeal-harness[bot]",
+          "subject": "WI-201: Company assistant with voice, tested end to end"
+        }
+      ],
+      "diffNote": "Reference replay: this build was produced offline in the shape the agents produce, so there is no live diff. A live run (WI-202) shows the real git diff here.",
+      "release": {
+        "version": "v1.0.0",
+        "mr": "MR-1",
+        "issue": "WI-201",
+        "sha": "reference",
+        "at": "2026-10-16T07:59:39.199Z",
+        "by": "Engineering Lead",
+        "environment": "local (laptop)"
+      }
+    }
+  ],
+  "releases": [
+    {
+      "version": "v1.0.0",
+      "mr": "MR-1",
+      "issue": "WI-201",
+      "sha": "reference",
+      "at": "2026-10-16T07:59:39.199Z",
+      "by": "Engineering Lead",
+      "environment": "local (laptop)"
+    }
+  ]
+}

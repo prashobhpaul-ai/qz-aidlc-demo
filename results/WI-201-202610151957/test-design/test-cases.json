@@ -1,0 +1,713 @@
+{
+  "workItem": "WI-201",
+  "version": "1.3.0",
+  "generatedBy": "qz-ta design (qz-test-automation)",
+  "generatedAt": "2026-10-15T19:57:22.404Z",
+  "profile": "qz-assistant/qz-ta-profile.json",
+  "cases": [
+    {
+      "title": "End to end: Company assistant with voice, tested end to end",
+      "objective": "Happy path through AC-1, AC-2, AC-4, AC-5, AC-6, AC-7, AC-8 in one flow, as a user would do it.",
+      "type": "e2e",
+      "technique": "use-case-flow",
+      "level": "ui",
+      "risk": {
+        "score": 7,
+        "reasons": [
+          "core user journey"
+        ]
+      },
+      "preconditions": [
+        "Test environment is dev or QA",
+        "Synthetic test data only",
+        "The assistant is running locally (npm start in apps/qz-assistant)"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Type a question about AI-DLC, the harness, gates or credits",
+          "expected": "The value is accepted by the control"
+        },
+        {
+          "n": 2,
+          "action": "Submit",
+          "expected": "an answer from the local knowledge files appears within 2 seconds with its source titles"
+        },
+        {
+          "n": 3,
+          "action": "Submit it",
+          "expected": "the assistant says it does not have that knowledge and suggests what it can answer, and no source is shown"
+        },
+        {
+          "n": 4,
+          "action": "An answer arrives",
+          "expected": "the browser reads the answer aloud using speech synthesis, and a Stop button silences it"
+        },
+        {
+          "n": 5,
+          "action": "Press the microphone and speak",
+          "expected": "the recognised text is submitted as my question and the reply is spoken back",
+          "binding": {
+            "kind": "page-object",
+            "symbol": "AssistantPage.speakIntoMic",
+            "file": "e2e/pages/assistantPage.ts:42",
+            "confidence": 0.81
+          }
+        },
+        {
+          "n": 6,
+          "action": "Speech recognition is not available",
+          "expected": "the microphone button is disabled with a title explaining why, and typing still works"
+        },
+        {
+          "n": 7,
+          "action": "A client calls GET /api/transcript",
+          "expected": "the last 50 turns are returned with time, question, whether it was answered and whether it came by voice"
+        },
+        {
+          "n": 8,
+          "action": "The test suite runs",
+          "expected": "every acceptance criterion here is covered by at least one test named after it, and the run report is stored in results"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-1",
+          "AC-2",
+          "AC-4",
+          "AC-5",
+          "AC-6",
+          "AC-7",
+          "AC-8"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-001",
+      "priority": "P1",
+      "tags": [
+        "@uiSmoke"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 48,
+        "reasons": [
+          "UI level: automate with existing fixtures and page objects",
+          "every step has an expected result",
+          "1/8 steps bound to existing automation code"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 95,
+        "findings": [
+          "-5 vague wording in 1 step(s) (\"works\")"
+        ]
+      }
+    },
+    {
+      "title": "The API returns 400 with error code VALIDATION_FAILED when calls POST /api/chat with a question of fewer than 2…",
+      "objective": "Negative path check for AC-3: Given the API, When a client calls POST /api/chat with a question of fewer than 2 characters or more than 500, Then the API returns 400 with error code VALIDATION_FAILED.",
+      "type": "negative",
+      "technique": "criterion-negative",
+      "level": "api",
+      "risk": {
+        "score": 5,
+        "reasons": [
+          "negative path"
+        ]
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "No authentication: the API is open on localhost",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: the API",
+          "expected": "Precondition is in place"
+        },
+        {
+          "n": 2,
+          "action": "A client calls POST /api/chat with a question of fewer than 2 characters or more than 500",
+          "expected": "the API returns 400 with error code VALIDATION_FAILED"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-3"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-002",
+      "priority": "P2",
+      "tags": [
+        "@regression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": true,
+        "score": 65,
+        "reasons": [
+          "API/contract level: stable and fast",
+          "every step has an expected result",
+          "data-driven: one script covers many values"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 85,
+        "findings": [
+          "-15 data-driven technique without test data"
+        ]
+      }
+    },
+    {
+      "title": "An answer from the local knowledge files appears within 2 seconds with its source titles when I type a question…",
+      "objective": "Acceptance check for AC-1: Given the assistant page, When I type a question about AI-DLC, the harness, gates or credits and submit, Then an answer from the local knowledge files appears within 2 seconds with its source titles.",
+      "type": "functional",
+      "technique": "criterion-positive",
+      "level": "ui",
+      "risk": {
+        "score": 4,
+        "reasons": []
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "The assistant is running locally (npm start in apps/qz-assistant)",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: the assistant page",
+          "expected": "Precondition is in place",
+          "binding": {
+            "kind": "page-object",
+            "symbol": "AssistantPage.ask",
+            "file": "e2e/pages/assistantPage.ts:26",
+            "confidence": 1
+          }
+        },
+        {
+          "n": 2,
+          "action": "Type a question about AI-DLC, the harness, gates or credits",
+          "expected": "The value is accepted by the control"
+        },
+        {
+          "n": 3,
+          "action": "Submit",
+          "expected": "an answer from the local knowledge files appears within 2 seconds with its source titles"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-1"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-003",
+      "priority": "P3",
+      "tags": [
+        "@uiRegression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 53,
+        "reasons": [
+          "UI level: automate with existing fixtures and page objects",
+          "every step has an expected result",
+          "1/3 steps bound to existing automation code"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 100,
+        "findings": []
+      }
+    },
+    {
+      "title": "Every acceptance criterion here is covered by at least one test named after it, and the run report is stored in…",
+      "objective": "Acceptance check for AC-8: Given the finished app, When the test suite runs, Then every acceptance criterion here is covered by at least one test named after it, and the run report is stored in results.",
+      "type": "functional",
+      "technique": "criterion-positive",
+      "level": "api",
+      "risk": {
+        "score": 4,
+        "reasons": []
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "No authentication: the API is open on localhost",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: the finished app",
+          "expected": "Precondition is in place"
+        },
+        {
+          "n": 2,
+          "action": "The test suite runs",
+          "expected": "every acceptance criterion here is covered by at least one test named after it, and the run report is stored in results"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-8"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-004",
+      "priority": "P3",
+      "tags": [
+        "@regression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 55,
+        "reasons": [
+          "API/contract level: stable and fast",
+          "every step has an expected result"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 100,
+        "findings": []
+      }
+    },
+    {
+      "title": "The assistant says it does not have that knowledge and suggests what it can answer, and no source is shown when I…",
+      "objective": "Acceptance check for AC-2: Given a question the knowledge does not cover, When I submit it, Then the assistant says it does not have that knowledge and suggests what it can answer, and no source is shown.",
+      "type": "functional",
+      "technique": "criterion-positive",
+      "level": "ui",
+      "risk": {
+        "score": 4,
+        "reasons": []
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "The assistant is running locally (npm start in apps/qz-assistant)",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: a question the knowledge does not cover",
+          "expected": "Precondition is in place"
+        },
+        {
+          "n": 2,
+          "action": "Submit it",
+          "expected": "the assistant says it does not have that knowledge and suggests what it can answer, and no source is shown"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-2"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-005",
+      "priority": "P3",
+      "tags": [
+        "@uiRegression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 45,
+        "reasons": [
+          "UI level: automate with existing fixtures and page objects",
+          "every step has an expected result"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 100,
+        "findings": []
+      }
+    },
+    {
+      "title": "The browser reads the answer aloud using speech synthesis, and a Stop button silences it when arrives",
+      "objective": "Acceptance check for AC-4: Given \"Speak replies\" is on, When an answer arrives, Then the browser reads the answer aloud using speech synthesis, and a Stop button silences it.",
+      "type": "functional",
+      "technique": "criterion-positive",
+      "level": "ui",
+      "risk": {
+        "score": 4,
+        "reasons": [
+          "R-1 browser media and permissions (L2×I2)"
+        ]
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "The assistant is running locally (npm start in apps/qz-assistant)",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: \"Speak replies\" is on",
+          "expected": "Precondition is in place",
+          "binding": {
+            "kind": "page-object",
+            "symbol": "AssistantPage.speakIntoMic",
+            "file": "e2e/pages/assistantPage.ts:42",
+            "confidence": 0.98
+          }
+        },
+        {
+          "n": 2,
+          "action": "An answer arrives",
+          "expected": "the browser reads the answer aloud using speech synthesis, and a Stop button silences it"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-4"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-006",
+      "priority": "P3",
+      "tags": [
+        "@uiRegression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 58,
+        "reasons": [
+          "UI level: automate with existing fixtures and page objects",
+          "every step has an expected result",
+          "1/2 steps bound to existing automation code"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 100,
+        "findings": []
+      }
+    },
+    {
+      "title": "The last 50 turns are returned with time, question, whether it was answered and whether it came by voice when calls…",
+      "objective": "Acceptance check for AC-7: Given the API, When a client calls GET /api/transcript, Then the last 50 turns are returned with time, question, whether it was answered and whether it came by voice.",
+      "type": "functional",
+      "technique": "criterion-positive",
+      "level": "api",
+      "risk": {
+        "score": 4,
+        "reasons": [
+          "R-1 browser media and permissions (L2×I2)"
+        ]
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "No authentication: the API is open on localhost",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: the API",
+          "expected": "Precondition is in place"
+        },
+        {
+          "n": 2,
+          "action": "A client calls GET /api/transcript",
+          "expected": "the last 50 turns are returned with time, question, whether it was answered and whether it came by voice",
+          "binding": {
+            "kind": "service",
+            "symbol": "ChatService.transcript",
+            "file": "e2e/services/chatService.ts:9",
+            "confidence": 0.5
+          }
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-7"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-007",
+      "priority": "P3",
+      "tags": [
+        "@regression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": true,
+        "score": 68,
+        "reasons": [
+          "API/contract level: stable and fast",
+          "every step has an expected result",
+          "1/2 steps bound to existing automation code"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 100,
+        "findings": []
+      }
+    },
+    {
+      "title": "The microphone button is disabled with a title explaining why, and typing still works when speech recognition is not…",
+      "objective": "Acceptance check for AC-6: Given the page, When speech recognition is not available, Then the microphone button is disabled with a title explaining why, and typing still works.",
+      "type": "functional",
+      "technique": "criterion-positive",
+      "level": "ui",
+      "risk": {
+        "score": 4,
+        "reasons": [
+          "R-1 browser media and permissions (L2×I2)"
+        ]
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "The assistant is running locally (npm start in apps/qz-assistant)",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: the page",
+          "expected": "Precondition is in place"
+        },
+        {
+          "n": 2,
+          "action": "Speech recognition is not available",
+          "expected": "the microphone button is disabled with a title explaining why, and typing still works"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-6"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-008",
+      "priority": "P3",
+      "tags": [
+        "@uiRegression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 45,
+        "reasons": [
+          "UI level: automate with existing fixtures and page objects",
+          "every step has an expected result"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 95,
+        "findings": [
+          "-5 vague wording in 1 step(s) (\"works\")"
+        ]
+      }
+    },
+    {
+      "title": "The recognised text is submitted as my question and the reply is spoken back when I press the microphone and speak",
+      "objective": "Acceptance check for AC-5: Given a browser with speech recognition, When I press the microphone and speak, Then the recognised text is submitted as my question and the reply is spoken back.",
+      "type": "functional",
+      "technique": "criterion-positive",
+      "level": "api",
+      "risk": {
+        "score": 4,
+        "reasons": [
+          "R-1 browser media and permissions (L2×I2)"
+        ]
+      },
+      "preconditions": [
+        "Environment local or qa; never production",
+        "No authentication: the API is open on localhost",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "ref": "valid record (qz-ta data)",
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Arrange: a browser with speech recognition",
+          "expected": "Precondition is in place"
+        },
+        {
+          "n": 2,
+          "action": "Press the microphone and speak",
+          "expected": "the recognised text is submitted as my question and the reply is spoken back"
+        }
+      ],
+      "trace": {
+        "acIds": [
+          "AC-5"
+        ],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-009",
+      "priority": "P3",
+      "tags": [
+        "@regression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 55,
+        "reasons": [
+          "API/contract level: stable and fast",
+          "every step has an expected result"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 100,
+        "findings": []
+      }
+    },
+    {
+      "title": "Accessibility: Assistant is usable by keyboard and screen reader",
+      "objective": "Accessibility smoke on Assistant: focus order, labels on inputs, visible focus, error messages announced.",
+      "type": "accessibility",
+      "technique": "accessibility-checklist",
+      "level": "ui",
+      "risk": {
+        "score": 3,
+        "reasons": [
+          "accessibility"
+        ]
+      },
+      "preconditions": [
+        "Assistant is open",
+        "Environment local or qa; never production",
+        "The assistant is running locally (npm start in apps/qz-assistant)",
+        "Synthetic test data only"
+      ],
+      "data": {
+        "values": {}
+      },
+      "steps": [
+        {
+          "n": 1,
+          "action": "Move through every control with Tab and Shift+Tab",
+          "expected": "Focus order follows the visual order; focus is always visible"
+        },
+        {
+          "n": 2,
+          "action": "Check each input's accessible name",
+          "expected": "Every input has a label or aria-label"
+        },
+        {
+          "n": 3,
+          "action": "Trigger a validation error",
+          "expected": "The error is shown next to the field and is announced (role=alert or aria-live)"
+        }
+      ],
+      "trace": {
+        "acIds": [],
+        "ruleIds": [],
+        "parameters": []
+      },
+      "id": "TC-WI-201-010",
+      "priority": "P3",
+      "tags": [
+        "@uiRegression"
+      ],
+      "xrayKey": "PENDING",
+      "automation": {
+        "candidate": false,
+        "score": 15,
+        "reasons": [
+          "UI level: automate with existing fixtures and page objects",
+          "every step has an expected result",
+          "accessibility: mostly manual judgement"
+        ]
+      },
+      "status": "approved",
+      "cleanup": [
+        "Nothing persists between runs; no cleanup needed"
+      ],
+      "quality": {
+        "score": 100,
+        "findings": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+{
+  "project": {
+    "key": "WI",
+    "name": "QualiZeal Assistant"
+  },
+  "adapter": "jira-local",
+  "$comment": "Local stand-in for Jira. The harness reads and updates it through harness/lib/tracker.js; in a client environment the same calls go to Jira (REST or the Atlassian MCP server).",
+  "issues": [
+    {
+      "key": "WI-201",
+      "type": "Story",
+      "priority": "High",
+      "status": "Done",
+      "reporter": "Delivery manager",
+      "assignee": "qualizeal-harness",
+      "labels": [
+        "ai-dlc",
+        "voice",
+        "test-automation"
+      ],
+      "workItem": "work-items/WI-201-company-assistant.md",
+      "created": "2026-10-13T09:00:00.000Z",
+      "comments": [
+        {
+          "at": "2026-10-16T07:59:33.450Z",
+          "by": "qualizeal-harness",
+          "text": "Harness run WI-201-202610160759 started (trace WI-201:83e8999a). Readiness passed; routed to tier L (18.5 points), 5 model stages, estimate 17.7 credits."
+        },
+        {
+          "at": "2026-10-16T07:59:33.560Z",
+          "by": "Tech Lead",
+          "text": "G1 plan approval: approved (run WI-201-202610160759)."
+        },
+        {
+          "at": "2026-10-16T07:59:39.129Z",
+          "by": "Engineering Lead",
+          "text": "G2 merge approval: approved (run WI-201-202610160759)."
+        },
+        {
+          "at": "2026-10-16T07:59:39.200Z",
+          "by": "qualizeal-harness",
+          "text": "Merge request MR-1 opened (reference replay). Waiting for a person to approve and merge."
+        },
+        {
+          "at": "2026-10-16T07:59:39.201Z",
+          "by": "Engineering Lead",
+          "text": "Merged MR-1 into main."
+        },
+        {
+          "at": "2026-10-16T07:59:39.201Z",
+          "by": "qualizeal-harness",
+          "text": "Released v1.0.0 from MR-1, merged by Engineering Lead."
+        }
+      ],
+      "history": [
+        {
+          "at": "2026-10-16T07:59:33.450Z",
+          "by": "qualizeal-harness",
+          "from": "To Do",
+          "to": "In Progress"
+        },
+        {
+          "at": "2026-10-16T07:59:39.200Z",
+          "by": "qualizeal-harness",
+          "from": "In Progress",
+          "to": "In Review"
+        },
+        {
+          "at": "2026-10-16T07:59:39.201Z",
+          "by": "qualizeal-harness",
+          "from": "In Review",
+          "to": "Done"
+        }
+      ],
+      "links": {
+        "run": "WI-201-202610160759",
+        "mergeRequest": "MR-1",
+        "release": "v1.0.0"
+      },
+      "updated": "2026-10-16T07:59:39.202Z"
+    },
+    {
+      "key": "WI-202",
+      "type": "Story",
+      "priority": "Medium",
+      "status": "To Do",
+      "reporter": "Delivery manager",
+      "assignee": "qualizeal-harness",
+      "labels": [
+        "ai-dlc",
+        "ui"
+      ],
+      "workItem": "work-items/WI-202-clear-conversation.md",
+      "created": "2026-10-15T09:00:00.000Z",
+      "comments": [],
+      "history": [],
+      "links": {},
+      "updated": "2026-10-16T08:10:05.460Z"
+    },
+    {
+      "key": "WI-999",
+      "type": "Story",
+      "priority": "Low",
+      "status": "To Do",
+      "reporter": "Delivery manager",
+      "assignee": null,
+      "labels": [
+        "search"
+      ],
+      "workItem": "work-items/WI-999-not-ready-example.md",
+      "created": "2026-10-15T10:00:00.000Z",
+      "comments": [],
+      "history": [],
+      "links": {},
+      "updated": "2026-10-16T08:10:05.461Z"
+    }
+  ]
+}

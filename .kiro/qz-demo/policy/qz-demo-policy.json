@@ -32,6 +32,36 @@
       "tool": "write",
       "match": "(^|/)harness/(harness|models)\\.json$|(^|/)harness/(run|lib/.*)\\.js$",
       "message": "The harness configuration and scripts are governance; a person changes them."
+    },
+    {
+      "id": "QZH-NO-MERGE",
+      "tool": "shell",
+      "match": "harness/run\\.js\\s+merge\\b",
+      "message": "Merging is a human decision. The person merges in the console or types MERGE MR-n in the chat."
+    },
+    {
+      "id": "QZH-NO-CONSOLE-ACTIONS",
+      "tool": "shell",
+      "match": "(localhost|127\\.0\\.0\\.1):3300/api/(gate|merge|release)",
+      "message": "The console's approve and merge buttons are for people. Tell the person what is waiting."
+    },
+    {
+      "id": "QZH-NO-GIT-WRITE",
+      "tool": "shell",
+      "match": "\\bgit\\s+(commit|checkout|switch|branch|tag|reset|stash|cherry-pick)\\b",
+      "message": "The harness manages branches, commits and tags (source-control adapter). Agents edit files only."
+    },
+    {
+      "id": "QZH-NO-INTEGRATIONS-WRITE",
+      "tool": "write",
+      "match": "(^|/)integrations/",
+      "message": "Jira and merge-request records are written by the harness adapters only."
+    },
+    {
+      "id": "QZH-NO-JIRA-SECRET",
+      "tool": "shell",
+      "match": "\\.env\\.jira",
+      "message": "The Jira token file is for the harness only. Agents never read or print it."
     }
   ],
   "ask": [

@@ -2,7 +2,7 @@
   "$comment": "Test-automation profile for apps/qz-assistant. The harness passes --profile apps/<app>/qz-ta-profile.json when it exists, so each app keeps its own conventions.",
   "team": "qz-demo",
   "xray": {
-    "keyPattern": "WI-\\d+",
+    "keyPattern": "[A-Z][A-Z0-9]*-\\d+",
     "project": "WI"
   },
   "tags": {
@@ -153,5 +153,8 @@
       "background": "#F5F8FC",
       "font": "\"Segoe UI\", Inter, system-ui, Arial, sans-serif"
     }
+  },
+  "automation": {
+    "minScore": 45
   }
 }

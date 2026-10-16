@@ -1,0 +1,107 @@
+{
+  "run": "WI-201-202610151957",
+  "traceId": "WI-201:e3bd4660",
+  "tier": "L",
+  "rows": [
+    {
+      "stage": "readiness",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    },
+    {
+      "stage": "route",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    },
+    {
+      "stage": "requirements",
+      "mode": "model",
+      "model": "claude-sonnet-4.6",
+      "tier": "M",
+      "estimatedCredits": 2.6,
+      "measuredTurns": null
+    },
+    {
+      "stage": "design",
+      "mode": "model",
+      "model": "claude-opus-4.6",
+      "tier": "L",
+      "estimatedCredits": 6,
+      "measuredTurns": null
+    },
+    {
+      "stage": "test-design",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    },
+    {
+      "stage": "build",
+      "mode": "model",
+      "model": "claude-sonnet-4.6",
+      "tier": "M",
+      "estimatedCredits": 5.2,
+      "measuredTurns": null
+    },
+    {
+      "stage": "checks",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    },
+    {
+      "stage": "test-scripts",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    },
+    {
+      "stage": "test-finish",
+      "mode": "model",
+      "model": "claude-sonnet-4.6",
+      "tier": "M",
+      "estimatedCredits": 2.6,
+      "measuredTurns": null
+    },
+    {
+      "stage": "test-run",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    },
+    {
+      "stage": "review",
+      "mode": "model",
+      "model": "claude-sonnet-4.6",
+      "tier": "M",
+      "estimatedCredits": 1.3,
+      "measuredTurns": null
+    },
+    {
+      "stage": "compliance",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    },
+    {
+      "stage": "handoff",
+      "mode": "command",
+      "model": "-",
+      "estimatedCredits": 0,
+      "measuredTurns": null
+    }
+  ],
+  "total": 17.7,
+  "allModelPathEstimate": 156,
+  "actualFromKiroStatusBar": null,
+  "note": "Estimates use models.json weights and expected turns. Measured turns from the trace replace them as stages run; read actual credits from the Kiro status bar."
+}

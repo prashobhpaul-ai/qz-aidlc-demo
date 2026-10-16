@@ -1,0 +1,21 @@
+{
+  "traceId": "WI-201:e3bd4660",
+  "run": "WI-201-202610151957",
+  "workItem": "work-items/WI-201-company-assistant.md",
+  "stage": "review",
+  "seq": 12,
+  "at": "2026-10-15T19:57:56.974Z",
+  "mode": "model",
+  "model": "claude-sonnet-4.6",
+  "tier": "M",
+  "status": "done",
+  "summary": "0 critical, 0 major, 2 minor (reference artifact prepared offline; a live run writes its own)",
+  "inputs": [],
+  "outputs": [
+    "results/WI-201-202610151957/review.md"
+  ],
+  "checks": [],
+  "next": "compliance",
+  "openPoints": [],
+  "by": "qz-reviewer (qz-agent)"
+}

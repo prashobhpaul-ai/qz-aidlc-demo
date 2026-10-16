@@ -1,0 +1,59 @@
+{
+  "traceId": "WI-201:e3bd4660",
+  "run": "WI-201-202610151957",
+  "workItem": "work-items/WI-201-company-assistant.md",
+  "stage": "readiness",
+  "seq": 1,
+  "at": "2026-10-15T19:57:19.010Z",
+  "mode": "command",
+  "model": null,
+  "tier": null,
+  "status": "done",
+  "summary": "Work item \"WI-201 Company assistant with voice, tested end to end\" is ready: 8 acceptance criteria, scope named.",
+  "inputs": [
+    "work-items/WI-201-company-assistant.md"
+  ],
+  "outputs": [
+    "readiness.json"
+  ],
+  "checks": [
+    {
+      "name": "title",
+      "ok": true,
+      "detail": "\"WI-201 Company assistant with voice, tested end to end\""
+    },
+    {
+      "name": "user-story",
+      "ok": true,
+      "detail": "as a / I want / so that present"
+    },
+    {
+      "name": "acceptance-criteria",
+      "ok": true,
+      "detail": "8 criteria (need at least 2)"
+    },
+    {
+      "name": "criteria-testable",
+      "ok": true,
+      "detail": "8/8 criteria in Given/When/Then form"
+    },
+    {
+      "name": "no-vague-words",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "name": "scope-known",
+      "ok": true,
+      "detail": "interfaces or scope section present"
+    },
+    {
+      "name": "open-questions-owned",
+      "ok": true,
+      "detail": "2 open question(s); each needs \"(default: ...)\" or \"(owner: ...)\""
+    }
+  ],
+  "next": "route",
+  "openPoints": [],
+  "by": "harness"
+}

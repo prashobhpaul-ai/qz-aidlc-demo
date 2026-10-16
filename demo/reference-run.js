@@ -18,6 +18,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
+// The reference replay always uses the local Jira stand-in, so the real Jira only ever shows live work.
+process.env.QZ_TRACKER = 'local';
 const REF = path.join(ROOT, 'examples', 'WI-201', 'reference');
 const run = (cmd, env = {}) => {
   const r = spawnSync(cmd, { cwd: ROOT, shell: true, encoding: 'utf8', env: { ...process.env, ...env } });
@@ -29,8 +31,9 @@ const as = (user) => ({ QZ_USER: user });
 
 if (process.argv.includes('--clean')) for (const d of ['observability', 'results']) fs.rmSync(path.join(ROOT, d), { recursive: true, force: true });
 
+require('../harness/lib/tracker').reset('WI-201');
 console.log('== start (readiness + route, as the requester)');
-run('node harness/run.js start work-items/WI-201-company-assistant.md --app apps/qz-assistant', as('Delivery manager'));
+run('node harness/run.js start WI-201 --app apps/qz-assistant --no-scm', as('Delivery manager'));
 const state = JSON.parse(fs.readFileSync(path.join(ROOT, 'observability', 'active-run.json'), 'utf8'));
 const out = path.join(ROOT, 'results', state.runId);
 
@@ -57,4 +60,35 @@ console.log('\n== compliance (command)'); run('node harness/run.js stage complia
 console.log('== gate G2 (Engineering Lead)');
 run('node harness/run.js gate approve G2 --by "Engineering Lead"', as('Engineering Lead'));
 console.log('\n== handoff (command)'); run('node harness/run.js stage handoff');
+
+// The reference code was produced offline, so there is no live branch to merge. Record the merge request and
+// release of the reference build as "replayed" so the Jira and merge-request views show the full story.
+const tracker = require('../harness/lib/tracker');
+const scm = require('../harness/lib/scm');
+const db = scm.load();
+db.mergeRequests = db.mergeRequests.filter((m) => m.issue !== 'WI-201');
+db.releases = db.releases.filter((r) => r.issue !== 'WI-201');
+const files = scm.git(['ls-files', 'apps/qz-assistant']).out.split('\n').filter(Boolean).map((f) => {
+  let n = 0; try { n = fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').length; } catch { /* binary */ }
+  return { path: f, additions: n, deletions: 0 };
+});
+const at = new Date().toISOString();
+const rel = { version: 'v1.0.0', mr: 'MR-1', issue: 'WI-201', sha: 'reference', at, by: 'Engineering Lead', environment: 'local (laptop)' };
+db.mergeRequests.unshift({
+  id: 'MR-1', iid: 1, run: state.runId, issue: 'WI-201', title: 'WI-201: Company assistant with voice, tested end to end', replayed: true,
+  source: 'feature/WI-201-company-assistant-with-voice-tested-end-to-end', target: 'main', author: scm.BOT.name, createdAt: at, updatedAt: at,
+  status: 'merged', mergedBy: 'Engineering Lead', mergedAt: at, mergeSha: 'reference', approvals: [{ by: 'Engineering Lead', at }], traceId: state.traceId,
+  checks: ['checks', 'test-design', 'test-run', 'review', 'compliance'].map((name) => ({ name, ok: true })),
+  files, additions: files.reduce((a, f) => a + f.additions, 0), deletions: 0, commits: [{ sha: 'reference', author: scm.BOT.name, subject: 'WI-201: Company assistant with voice, tested end to end' }],
+  diffNote: 'Reference replay: this build was produced offline in the shape the agents produce, so there is no live diff. A live run (WI-202) shows the real git diff here.',
+  release: rel,
+});
+db.releases.unshift(rel);
+fs.writeFileSync(scm.FILE, JSON.stringify(db, null, 2) + '\n');
+tracker.transition('WI-201', 'In Review', 'qualizeal-harness', 'Merge request MR-1 opened (reference replay). Waiting for a person to approve and merge.');
+tracker.link('WI-201', 'mergeRequest', 'MR-1');
+tracker.comment('WI-201', 'Engineering Lead', 'Merged MR-1 into main.');
+tracker.transition('WI-201', 'Done', 'qualizeal-harness', 'Released v1.0.0 from MR-1, merged by Engineering Lead.');
+tracker.link('WI-201', 'release', 'v1.0.0');
+console.log('Jira WI-201 -> Done, MR-1 merged, release v1.0.0 (reference replay).');
 console.log(`\nDone. Evidence: observability/${state.runId}/   Deliverables: results/${state.runId}/`);

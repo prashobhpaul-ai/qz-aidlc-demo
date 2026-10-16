@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QualiZeal AI-DLC Console</title>
+  <link rel="icon" href="/assets/favicon-32.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="/assets/qualizeal-logo.png" alt="QualiZeal" class="logo">
+      <div>
+        <h1>AI-DLC with a governed harness</h1>
+        <p id="subtitle" class="sub">Loading…</p>
+      </div>
+    </div>
+    <div id="chips" class="chips" aria-label="Run status"></div>
+  </header>
+
+  <nav class="views">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-view="run" class="tab active">Harness run</button>
+      <button role="tab" data-view="jira" class="tab">Jira</button>
+      <button role="tab" data-view="mr" class="tab">Merge requests</button>
+    </div>
+    <div class="right">
+      <span id="live" class="live" title="Refreshes every 2 seconds">● Live</span>
+      <label class="sel">Run <select id="runSelect" aria-label="Run"></select></label>
+    </div>
+  </nav>
+
+  <main>
+    <section id="view-run" class="view">
+      <ol id="stepper" class="stepper"></ol>
+      <div class="layout">
+        <article id="stepBody" class="card main-card"></article>
+        <aside class="side">
+          <div class="card">
+            <h3>This run</h3>
+            <div id="metrics" class="metrics"></div>
+          </div>
+          <div class="card">
+            <h3>Harness components in use</h3>
+            <div id="components"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="view-jira" class="view" hidden>
+      <div class="jira-head">
+        <div>
+          <h2 id="jiraTitle">Board</h2>
+          <p id="jiraSub" class="muted"></p>
+        </div>
+      </div>
+      <div class="jira">
+        <div id="board" class="board"></div>
+        <aside id="issue" class="card issue" hidden></aside>
+      </div>
+    </section>
+
+    <section id="view-mr" class="view" hidden>
+      <div class="mr-layout">
+        <aside class="card mr-list">
+          <h3>Merge requests</h3>
+          <p class="muted small">qualizeal/qz-assistant · source-control adapter (local git)</p>
+          <ul id="mrList"></ul>
+        </aside>
+        <article id="mrDetail" class="card mr-detail"><p class="muted">Select a merge request.</p></article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="caption">
+    <span id="capBadge" class="badge">Intake</span>
+    <span id="capText">Loading…</span>
+    <span class="who">You are <b id="who">…</b></span>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

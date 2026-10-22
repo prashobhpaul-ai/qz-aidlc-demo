@@ -1,634 +1,697 @@
 #!/usr/bin/env node
 'use strict';
 
-/*
- * QualiZeal harness CLI. Everything here is deterministic (no model, no credits).
- *
- *   node harness/run.js start <work-item.md> [--app apps/<name>]   new run: trace id, folders, readiness, route
- *   node harness/run.js status                                     where the active run is
- *   node harness/run.js next                                       what to do next (command to run, or agent + model to use)
- *   node harness/run.js stage <id>                                 run a command stage, or print the brief for a model stage
- *   node harness/run.js done <id> "<summary>" [--model x --turns n] record a model stage's handoff (the agent calls this)
- *   node harness/run.js gate approve <G> [--by name]               HUMAN ONLY; separation of duties is checked
- *   node harness/run.js credits                                    credit ledger (estimate vs measured turns)
- *   node harness/run.js report                                     run summary to observability/ and results/
- *   node harness/run.js knowledge <index|find <id>|tag <t>|scope <s>|propose ...>
- *   node harness/run.js hook <session|tool|stop>                   Kiro hook entry points
- */
+// The QualiZeal harness. Kiro's qz-conductor agent drives a story through it with plain commands:
+//   node harness/run.js start AID-5    pull the story from Jira, check readiness, size it, route it, branch it
+//   node harness/run.js next           do the next stage: run a script, hand work to an agent, or wait for a person
+//   node harness/run.js done <stage>   record an agent's finished stage (outputs, tokens, hand-off)
+//   node harness/run.js help           everything else
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const c = require('./lib/common');
-const { checkReadiness } = require('./lib/readiness');
-const { plan } = require('./lib/router');
-const checks = require('./lib/checks');
-const kb = require('./lib/knowledge');
-const { spawn, spawnSync } = require('node:child_process');
+const audit = require('./lib/audit');
+const stagesLib = require('./lib/stages');
+const router = require('./lib/router');
+const workitems = require('./lib/workitems');
 const tracker = require('./lib/tracker');
 const scm = require('./lib/scm');
-const HARNESS_ID = 'qualizeal-harness';
-const CONSOLE_PORT = 3300;
-
-function waitForHealth(port, tries = 40) {
-  const probe = `fetch('http://localhost:${port}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))`;
-  for (let i = 0; i < tries; i++) {
-    if (spawnSync(process.execPath, ['-e', probe]).status === 0) return true;
-    spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},250)']);
-  }
-  return false;
-}
+const tokens = require('./lib/tokens');
+const clarify = require('./lib/clarify');
+const briefs = require('./lib/briefs');
+const testing = require('./lib/testing');
+const gates = require('./lib/gates');
+const compliance = require('./lib/compliance');
+const integrity = require('./lib/integrity');
+const report = require('./lib/report');
+const guard = require('./lib/guard');
 
 const args = process.argv.slice(2);
-const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const fail = (msg, code = 1) => { process.stderr.write(`${msg}\n`); process.exit(code); };
-const say = (s) => process.stdout.write(`${s}\n`);
+const say = c.say;
+const APP = briefs.APP;
 
-function runPlanFile(s) { return path.join(c.runDir(s.runId), 'run-plan.json'); }
-function stagePlan(s, id) { const p = c.readJson(runPlanFile(s)); return p && p.stages.find((x) => x.id === id); }
-function stageStatusFile(s) { return path.join(c.runDir(s.runId), 'stages.json'); }
-function stageStatus(s) { return c.readJson(stageStatusFile(s), {}); }
-function setStage(s, id, status, extra = {}) { const st = stageStatus(s); st[id] = { status, at: c.now(), ...extra }; c.writeJson(stageStatusFile(s), st); }
-function gatesFile(s) { return path.join(c.runDir(s.runId), 'gates.json'); }
+function needRun() {
+  const r = c.activeRun();
+  if (!r) c.fail('No active run. Start one: node harness/run.js start <JIRA-KEY>');
+  return r;
+}
+const nextStage = (run) => run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id])) || null;
+const planned = (run, id) => run.plan.stages.find((s) => s.id === id);
 
-// ---------- start ----------
-function start() {
-  let file = args[1];
-  // A tracker key (e.g. WI-202) pulls the story from the work tracker (Jira adapter); a path uses the file directly.
-  let issue = /^[A-Z][A-Z0-9]+-\d+$/.test(file || '') ? tracker.get(file) : null;
-  if (issue) { file = tracker.workItemFor(issue); say(`Story ${issue.key} pulled from Jira (adapter: ${issue.adapter}${issue.url ? `, ${issue.url}` : ''}): "${issue.summary}" [${issue.status}, ${issue.priority || 'Medium'}]`); }
-  if (!file || !fs.existsSync(file)) fail('Usage: start <JIRA-KEY | work-item.md> [--app apps/<name>]');
-  if (!issue) issue = tracker.byWorkItem(c.rel(path.resolve(file)));
-  const text = fs.readFileSync(file, 'utf8');
-  const key = (text.match(/^#\s+([A-Z][A-Z0-9]+-\d+)/m) || [])[1] || 'WI-0';
-  const runId = `${key}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`;
-  const traceId = `${key}:${c.sha(runId).slice(0, 8)}`;
-  const app = flag('--app') || (text.match(/^- app:\s*(\S+)/m) || [])[1] || null;
-  // The requester is whoever raised the work item ("- requester: ..."); falls back to the person starting the run.
-  const requester = (text.match(/^- requester:\s*(.+)$/m) || [])[1] || c.whoAmI();
-  const previous = c.readJson(c.STATE);
-  const state = { runId, traceId, workItem: c.rel(path.resolve(file)), app, requester: requester.trim(), startedAt: c.now(), agentIdentity: 'qz-agent', issue: issue ? issue.key : null };
-  c.writeJson(c.STATE, state);
-  fs.mkdirSync(c.resultsDir(runId), { recursive: true });
-  c.writeJson(path.join(c.runDir(runId), 'run.json'), state);
-  c.trace(runId, 'run.started', { workItem: state.workItem, requester: state.requester });
-  say(`Run ${runId} started. Trace ${traceId}. Observability: ${c.rel(c.runDir(runId))}/  Results: ${c.rel(c.resultsDir(runId))}/`);
-  stageReadiness(state);
-  const ready = c.readJson(path.join(c.runDir(runId), 'readiness.json'));
+// ---------------------------------------------------------------- start
+async function start() {
+  const key = String(args[1] || '').toUpperCase();
+  if (!/^[A-Z][A-Z0-9]+-\d+$/.test(key)) c.fail('Usage: node harness/run.js start <JIRA-KEY>, for example AID-5');
+  const cur = c.activeRun();
+  if (cur && cur.status === 'running' && cur.key !== key) c.fail(`${cur.key} is still running (${cur.runId}). Finish it, or reset the demo (a person runs demo/reset.js).`);
+  if (cur && cur.status === 'running' && cur.key === key) { say(`${key} is already running as ${cur.runId}.\n`); return status(); }
+
+  const wi = workitems.load(key);
+  let issue = null;
+  try { issue = await tracker.get(key); } catch (e) { c.fail(`Could not read ${key} from Jira (${tracker.info().mode}): ${e.message}`); }
+  if (!wi && !issue) c.fail(`${key} is neither in Jira nor in work-items/.`);
+  if (!wi) c.fail(`${key} exists in Jira but has no work item text (work-items/${key}-*.md). Run node harness/run.js jira seed.`);
+  if (issue && issue.status && issue.status.toLowerCase() === 'done') c.fail(`${key} is already Done in Jira.`);
+
+  // Intake: the Definition of Ready, by script.
+  const ready = workitems.readiness(wi);
+  audit.append('intake.readiness', { key, ready: ready.ready, failed: ready.checks.filter((x) => !x.ok).map((x) => x.id) });
+  say(`Intake: ${key} "${wi.summary}" from ${tracker.info().mode === 'jira-cloud' ? `Jira (${tracker.info().base})` : 'the local Jira stand-in'}${issue ? `, status ${issue.status}` : ''}.`);
+  say(`Definition of Ready: ${ready.checks.filter((x) => x.ok).length}/${ready.checks.length}`);
+  say(c.table(ready.checks.map((k) => [k.ok ? 'ok' : 'MISSING', k.name, k.detail]), ['', 'Check', 'Detail']));
   if (!ready.ready) {
-    // A ticket that is not ready never becomes the active run; its readiness evidence stays in observability/.
-    if (issue) { tracker.comment(issue.key, HARNESS_ID, `Readiness check failed for run ${runId}; returned to the product owner:\n- ${ready.blockers.join('\n- ')}`); say(`Jira ${issue.key}: comment added with the ${ready.blockers.length} blocker(s); status stays ${issue.status}.`); }
-    if (previous) c.writeJson(c.STATE, previous); else fs.rmSync(c.STATE, { force: true });
-    say(`Evidence kept in ${c.rel(c.runDir(runId))}/. Active run unchanged${previous ? ` (${previous.runId})` : ''}.`);
+    const qs = ready.checks.filter((x) => !x.ok).map((x) => `- ${x.question}`);
+    let note = '';
+    try {
+      await tracker.comment(key, ['The QualiZeal harness checked this story against the Definition of Ready and sent it back before any agent worked on it.', '', 'Questions to answer before it can start:', ...qs].join('\n'));
+      note = `The questions are posted on ${key} in Jira; the story stays in ${issue ? issue.status : 'To Do'}.`;
+    } catch (e) { note = `Could not post to Jira: ${e.message}`; }
+    tokens.refused(null, key);
+    c.ensureDir(path.join(c.OBS, 'refused'));
+    c.writeJson(path.join(c.OBS, 'refused', `${key}-${Date.now()}.json`), { key, at: c.now(), checks: ready.checks });
+    say('');
+    say(`REFUSED: ${key} is not ready, so no agent was started and no tokens were spent. ${note}`);
     return;
   }
-  stageRoute(state);
-  // Feature branch for the agents' work (skipped for the offline reference replay).
-  if (issue && !args.includes('--no-scm')) {
-    const b = scm.startBranch(issue.key, issue.summary);
-    if (b.ok) {
-      state.scm = { branch: b.branch, base: b.base, baseSha: b.baseSha };
-      c.writeJson(c.STATE, state); c.writeJson(path.join(c.runDir(runId), 'run.json'), state);
-      c.trace(runId, 'scm.branch.created', state.scm);
-      say(`Branch ${b.branch} created from ${b.base} (${b.baseSha.slice(0, 7)}).`);
-    } else say(`No feature branch (${b.reason}); the run continues without a merge request.`);
-  }
-  if (issue) {
-    const p = c.readJson(runPlanFile(state));
-    tracker.transition(issue.key, 'In Progress', HARNESS_ID, `Harness run ${runId} started (trace ${traceId}). Readiness passed; routed to tier ${p.complexity.tier} (${p.complexity.points} points), ${p.summary.modelStages} model stages, estimate ${p.summary.estimatedCredits} credits.${state.scm ? ` Branch ${state.scm.branch}.` : ''}`);
-    tracker.link(issue.key, 'run', runId); if (state.scm) tracker.link(issue.key, 'branch', state.scm.branch);
-    say(`Jira ${issue.key}: To Do -> In Progress, comment added.`);
-  }
-  next();
-}
 
-// ---------- command stages ----------
-function stageReadiness(s) {
-  const r = checkReadiness(path.join(c.ROOT, s.workItem));
-  c.writeJson(path.join(c.runDir(s.runId), 'readiness.json'), r);
-  c.handoff(s.runId, 'readiness', {
-    mode: 'command', status: r.ready ? 'done' : 'blocked', summary: r.ready ? `Work item "${r.title}" is ready: ${r.criteriaCount} acceptance criteria, scope named.` : `Work item sent back: ${r.blockers.join('; ')}`,
-    inputs: [s.workItem], outputs: ['readiness.json'], checks: r.checks.map((x) => ({ name: x.id, ok: x.ok, detail: x.detail })),
-    next: r.ready ? 'route' : 'fix the work item, then start again',
-  });
-  setStage(s, 'readiness', r.ready ? 'done' : 'blocked');
-  for (const x of r.checks) say(`  ${x.ok ? 'ok  ' : 'FAIL'} ${x.id}: ${x.detail}`);
-  if (!r.ready) say('Not ready. No agent time spent. Fix the work item and run start again.');
-}
-
-function stageRoute(s) {
-  const p = plan(path.join(c.ROOT, s.workItem), s.workItem);
-  c.writeJson(runPlanFile(s), p);
-  generateAgents(p);
-  // The routed agent files are a deliberate change to .kiro/: refresh the framework integrity manifest so the
-  // compliance gate can tell these from tampering. Recorded in the handoff and the trace.
-  const integ = c.run('bun .kiro/tools/qz-platform-integrity.ts write', { quiet: true });
-  c.trace(s.runId, 'integrity.manifest.refreshed', { reason: 'routed agents generated', ok: integ.ok });
-  c.handoff(s.runId, 'route', {
-    mode: 'command', status: 'done',
-    summary: `Complexity ${p.complexity.points} points -> tier ${p.complexity.tier} (${p.scope}). ${p.summary.commandStages} command stages, ${p.summary.modelStages} model stages, ${p.summary.skipped} skipped. Estimated ${p.summary.estimatedCredits} credits (all-model path about ${p.summary.allModelPathEstimate}).`,
-    inputs: [s.workItem, 'harness/models.json'], outputs: ['run-plan.json', '.kiro/agents/qz-*.md', '.kiro/qz-platform/integrity.json (refreshed)'], next: 'requirements',
-  });
-  setStage(s, 'route', 'done');
-  say(`Tier ${p.complexity.tier} (${p.complexity.points} pts): ${p.complexity.signals.map((x) => `${x.id}=${x.points}`).join(', ')}`);
-  for (const st of p.stages) say(`  ${st.mode === 'model' ? `model  ${st.model.padEnd(18)}` : st.mode === 'skipped' ? 'skip   -                 ' : 'command -                 '} ${st.id}`);
-  say(`Estimated credits: ${p.summary.estimatedCredits} (all-model path ~${p.summary.allModelPathEstimate})`);
-}
-
-// Routed agents: one file per role, model set by the plan. Generated from harness/agents/<role>.md.
-function generateAgents(p) {
-  const dir = path.join(c.ROOT, '.kiro', 'agents');
-  for (const st of p.stages.filter((x) => x.mode === 'model')) {
-    const tpl = path.join(c.HARNESS, 'agents', `${st.role}.md`);
-    if (!fs.existsSync(tpl)) continue;
-    const text = fs.readFileSync(tpl, 'utf8').replace('{{MODEL}}', st.model).replace('{{TIER}}', st.tier).replace('{{STAGE}}', st.id);
-    fs.writeFileSync(path.join(dir, `qz-${st.role}.md`), text);
-  }
-}
-
-function appDir(s) { if (!s.app) fail('No app set for this run (start ... --app apps/<name>)'); return path.join(c.ROOT, s.app); }
-
-// Each app can carry its own test-automation profile (key format, folders, imports, tags).
-function profileArg(s) { const p = s.app && path.join(c.ROOT, s.app, 'qz-ta-profile.json'); return p && fs.existsSync(p) ? ` --profile "${c.rel(p)}"` : ''; }
-
-function stageTestDesign(s) {
-  const out = path.join(c.resultsDir(s.runId), 'test-design');
-  const r = c.run(`bun .kiro/tools/qz-ta.ts pipeline "${s.workItem}" --repo "${s.app}" --allow-open-questions --out-dir "${c.rel(out)}"${profileArg(s)}`, { quiet: true });
-  const cases = c.readJson(path.join(out, 'test-cases.json'), { cases: [] }).cases.length;
-  const cov = (r.out.match(/coverage: (\d+)% of acceptance criteria/) || [])[1];
-  const quality = (r.out.match(/quality: average (\d+)\/100/) || [])[1];
-  const questions = fs.existsSync(path.join(out, 'test-basis-questions.md')) ? (fs.readFileSync(path.join(out, 'test-basis-questions.md'), 'utf8').match(/^## Question/gm) || []).length : 0;
-  c.handoff(s.runId, 'test-design', {
-    mode: 'command', status: r.ok ? 'done' : 'failed',
-    summary: `${cases} test cases designed from the work item (criteria, boundaries, decision tables, states, accessibility); quality ${quality}/100; ${cov}% of acceptance criteria covered; ${questions} clarifying question(s) for the product owner.`,
-    inputs: [s.workItem, s.app], outputs: [`${c.rel(out)}/test-cases.md`, 'test-cases.xlsx', 'coverage.md', 'test-suites.md', 'dashboard.html'],
-    checks: [{ name: 'contracts valid', ok: !/INVALID/.test(r.out) }, { name: 'coverage', ok: Number(cov) === 100, detail: `${cov}%` }], next: 'build',
-    openPoints: questions ? [`${questions} question(s) in test-basis-questions.md, defaults applied`] : [],
-  });
-  setStage(s, 'test-design', r.ok ? 'done' : 'failed');
-  say(`${cases} cases, quality ${quality}/100, coverage ${cov}% -> ${c.rel(out)}/`);
-}
-
-function stageChecks(s) {
-  const app = appDir(s);
-  const fmt = checks.format(app), lint = checks.lint(app), sec = checks.secrets(app), unit = checks.unitTests(app);
-  const tr = checks.traceability(path.join(c.ROOT, s.workItem), app);
-  const policy = c.run('bun .kiro/tools/qz-platform-guard.ts --scan-diff HEAD', { quiet: true });
-  const critical = lint.filter((f) => f.severity === 'critical');
-  const result = {
-    format: fmt, lint, secrets: sec, unit: { ...unit, tap: undefined }, traceability: tr,
-    policyDiff: { ok: policy.ok, detail: policy.out.trim().split('\n').slice(-1)[0] },
-    ok: fmt.length === 0 && critical.length === 0 && sec.length === 0 && unit.failed === 0 && unit.total > 0,
+  // Route: tier, agents, models, AWS stages, by script.
+  const plan = router.plan(wi);
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
+  const runId = `${key}-${stamp}`;
+  const traceId = crypto.randomBytes(8).toString('hex');
+  const b = scm.startBranch(key, wi.summary);
+  const run = {
+    runId, key, summary: wi.summary, requester: wi.requester, workItem: wi.file, traceId, tier: plan.tier, plan,
+    branch: b.branch, base: b.base, baseSha: b.baseSha, app: APP, status: 'running', createdAt: c.now(),
+    stageStatus: Object.fromEntries(plan.stages.map((s) => [s.id, 'pending'])), attempts: {}, retries: {}, jiraUrl: tracker.browseUrl(key),
   };
-  c.writeJson(path.join(c.resultsDir(s.runId), 'checks.json'), result);
-  const list = [
-    { name: 'format', ok: fmt.length === 0, detail: `${fmt.length} finding(s)` },
-    { name: 'lint', ok: critical.length === 0, detail: `${lint.length} finding(s), ${critical.length} critical` },
-    { name: 'secrets', ok: sec.length === 0, detail: `${sec.length} hit(s)` },
-    { name: 'unit tests', ok: unit.failed === 0 && unit.total > 0, detail: `${unit.passed}/${unit.total} passed` },
-    { name: 'coverage', ok: (unit.coverage || 0) >= 80, detail: `${unit.coverage}% lines (floor 80)` },
-    { name: 'criteria traced to tests', ok: tr.percent === 100, detail: tr.percent === null ? 'n/a' : `${tr.covered.length}/${tr.criteria.length}` },
-    { name: 'policy scan of diff', ok: policy.ok, detail: result.policyDiff.detail },
-  ];
-  const fixes = [...fmt.map((f) => `${f.file}:${f.line} ${f.msg}`), ...lint.map((f) => `${f.file}:${f.line} [${f.severity}] ${f.msg}`), ...unit.failures.map((f) => `failing test: ${f}`), ...(tr.missing || []).map((m) => `no test names ${m}`)];
-  c.handoff(s.runId, 'checks', {
-    mode: 'command', status: result.ok ? 'done' : 'failed', summary: result.ok ? 'All checks passed on the current code.' : `Checks failed; ${fixes.length} item(s) go back to the build stage with file and line.`,
-    inputs: [s.app], outputs: ['checks.json'], checks: list, openPoints: fixes.slice(0, 20), next: result.ok ? 'test-scripts' : 'build (fix the items above)',
-  });
-  setStage(s, 'checks', result.ok ? 'done' : 'failed');
-  for (const x of list) say(`  ${x.ok ? 'ok  ' : 'FAIL'} ${x.name}: ${x.detail}`);
-  if (!result.ok) { for (const f of fixes.slice(0, 20)) say(`  -> ${f}`); process.exitCode = 1; }
+  run.stageStatus.intake = 'done'; run.stageStatus.route = 'done';
+  c.ensureDir(c.runDir(runId)); c.resultsDir(runId);
+  c.writeJson(path.join(c.runDir(runId), 'plan.json'), plan);
+  c.saveRun(run);
+  c.setState({ activeRun: runId });
+  c.event(runId, 'run.started', { key, tier: plan.tier, branch: b.branch });
+  c.event(runId, 'stage.done', { stage: 'intake', by: 'script' });
+  c.event(runId, 'stage.done', { stage: 'route', by: 'script' });
+  audit.append('run.started', { run: runId, key, tier: plan.tier, trace: traceId });
+  c.handoff(runId, 'intake', { mode: 'command', status: 'done', summary: `Definition of Ready ${ready.checks.length}/${ready.checks.length}.` });
+  c.handoff(runId, 'route', { mode: 'command', status: 'done', summary: `Tier ${plan.tier}. ${plan.reasons.join('; ')}.` });
+  tokens.commandStage(runId, 'intake', { inputs: [wi.file, 'governance/definition-of-ready.json'], outputText: JSON.stringify(ready) });
+  tokens.commandStage(runId, 'route', { inputs: [wi.file, 'knowledge/code-map.json', 'governance/model-routing.json', ...plan.aws.inception.concat(plan.aws.construction).map((a) => a.file).filter(Boolean)], outputs: [path.join(c.runDir(runId), 'plan.json')] });
+
+  const cfg = scm.gh();
+  let pushed = 'GitHub not connected (.env.github): the branch stays local';
+  if (cfg) { try { scm.pushFeature(cfg, b.branch); pushed = `pushed to github.com/${cfg.repo}`; } catch (e) { pushed = `not pushed: ${e.message}`; } }
+  let jira = '';
+  try {
+    const t = await tracker.transition(key, 'In Progress');
+    run.jiraStatus = t.ok ? t.to : (issue && issue.status);
+    jira = t.ok ? `${t.from || 'To Do'} -> ${t.to}` : `stays ${issue && issue.status} (${t.reason})`;
+    const route = plan.stages.filter((s) => s.mode === 'model').map((s) => `${s.title}: ${s.agent} (${report.short(s.model)})`).join('; ');
+    await tracker.comment(key, [`Picked up by the QualiZeal harness. Run ${runId}.`, `Tier ${plan.tier}: ${plan.reasons.join('; ')}.`, `Agents and models: ${route}. ${plan.stages.filter((s) => s.mode === 'command').length} stages run as scripts with no model.`, `Branch: ${b.branch}.`].join('\n'));
+  } catch (e) { jira = `not updated: ${e.message}`; }
+  c.saveRun(run);
+
+  say('');
+  say(`Routed: tier ${plan.tier} (score ${plan.total}): ${plan.reasons.join(' · ')}`);
+  say(c.table(plan.stages.filter((s) => s.mode === 'model').map((s) => [s.title, s.agent, report.short(s.model), s.model.size]), ['Agent stage', 'Agent', 'Model', 'Size']));
+  const aws = [...plan.aws.inception, ...plan.aws.construction];
+  say(`AWS AI-DLC stages: ${aws.filter((a) => a.action === 'run').length} run by agents, ${aws.filter((a) => a.action === 'script').length} by scripts, ${aws.filter((a) => a.action === 'fold').length} folded, ${aws.filter((a) => a.action === 'skip').length} skipped (AWS's own conditions; see node harness/run.js plan).`);
+  say(`Branch ${b.branch} (${pushed}). Jira ${key}: ${jira}.`);
+  say(`Run ${runId} · trace ${traceId}`);
+  say('');
+  say('Next: node harness/run.js next (hands the requirements to the analyst agent).');
 }
 
-function stageTestScripts(s) {
-  const design = path.join(c.resultsDir(s.runId), 'test-design');
-  const out = path.join(c.resultsDir(s.runId), 'test-scripts');
-  if (!fs.existsSync(path.join(design, 'test-cases.json'))) fail('Run the test-design stage first.');
-  const prof = profileArg(s);
-  const mark = c.run(`bun .kiro/tools/qz-ta.ts mark all approved --by "${c.whoAmI()}" --out-dir "${c.rel(design)}"${prof}`, { quiet: true });
-  const suite = c.run(`bun .kiro/tools/qz-ta.ts suite "${c.rel(design)}/test-cases.json" --out-dir "${c.rel(design)}"${prof}`, { quiet: true });
-  const r = c.run(`bun .kiro/tools/qz-ta.ts scaffold "${c.rel(design)}/test-cases.json" --out-dir "${c.rel(out)}"${prof}`, { quiet: true });
-  const specs = checks.walk(out, (p) => p.endsWith('.spec.ts'));
-  const lintR = specs.length ? c.run(`bun .kiro/tools/qz-ta.ts spec-lint ${specs.map((p) => `"${c.rel(p)}"`).join(' ')}`, { quiet: true }) : { ok: true, out: 'no specs' };
-  c.handoff(s.runId, 'test-scripts', {
-    mode: 'command', status: r.ok ? 'done' : 'failed',
-    summary: `${specs.length} Playwright spec skeleton(s) written in the suite's own style (fixtures, page objects, services bound where the step library had a match). Spec lint: ${lintR.ok ? 'clean' : 'errors'}.`,
-    inputs: [`${c.rel(design)}/test-cases.json`, `${s.app}/e2e`], outputs: specs.map((p) => c.rel(p)),
-    checks: [{ name: 'cases approved', ok: mark.ok }, { name: 'suites built', ok: suite.ok }, { name: 'spec-lint', ok: lintR.ok }], next: 'test-finish (an agent fills the TODOs)',
-  });
-  setStage(s, 'test-scripts', r.ok ? 'done' : 'failed');
-  say(`${specs.length} spec skeleton(s) -> ${c.rel(out)}/`);
-}
-
-function stageTestRun(s) {
-  const app = appDir(s);
-  const unit = checks.unitTests(app);
-  const reports = path.join(c.resultsDir(s.runId), 'reports');
-  fs.mkdirSync(reports, { recursive: true });
-  fs.writeFileSync(path.join(reports, 'unit-tests.tap'), unit.tap);
-  const hasPw = fs.existsSync(path.join(app, 'node_modules', '@playwright', 'test'));
-  let e2e = { ran: false, note: 'Playwright not installed in the app (npm i -D @playwright/test; npx playwright install chromium). Unit and API tests ran.' };
-  if (hasPw) {
-    // Start the app on its own port for the run so nobody has to start it by hand, then stop it.
-    const port = 3299;
-    const server = spawn(process.execPath, ['src/server.js'], { cwd: app, env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
-    waitForHealth(port);
-    const reportFile = path.join(reports, 'playwright-report.json');
-    const r = c.run(`npx playwright test --reporter=json`, { cwd: app, quiet: true, env: { BASE_URL: `http://localhost:${port}` } });
-    server.kill();
-    fs.writeFileSync(reportFile, r.out.slice(r.out.indexOf('{')));
-    const summary = c.readJson(reportFile, {});
-    const stats = summary.stats || {};
-    e2e = { ran: true, ok: r.ok, expected: stats.expected, unexpected: stats.unexpected, skipped: stats.skipped };
-    const ins = c.run(`bun .kiro/tools/qz-ta.ts results "${c.rel(path.join(reports, 'playwright-report.json'))}" --out-dir "${c.rel(reports)}"${profileArg(s)}`, { quiet: true });
-    e2e.insights = ins.ok;
+// ---------------------------------------------------------------- next
+async function next() {
+  const run = needRun();
+  const q = clarify.open(run.runId);
+  if (q) { say('A question to the person is still open. Show it to them exactly as written and wait for their reply:\n'); say(clarify.render(q, clarify.asked(run.runId))); return; }
+  if (run.activeStage) {
+    // The person answered this stage's questions: hand the stage back to its agent with the answers in the brief.
+    const a = run.activeStage;
+    const items = clarify.load(run.runId).items.filter((x) => x.stage === a.id);
+    const fresh = items.some((x) => x.status === 'answered' && new Date(x.answer.at) > new Date(a.startedAt));
+    if (fresh && !items.some((x) => ['open', 'queued'].includes(x.status))) {
+      run.activeStage = null; c.saveRun(run);
+      say(`The person answered ${items.filter((x) => x.status === 'answered').length} question(s). Handing ${a.id} back to ${a.agent} with the answers.\n`);
+      return handOut(run, a.id);
+    }
+    return printHandout(run, a, true);
   }
-  const md = [
-    `# Test run — ${s.runId}`, '', `Trace ${s.traceId} · ${c.now()}`, '',
-    '| Suite | Result |', '|---|---|',
-    `| Unit and API (node:test) | ${unit.passed}/${unit.total} passed, ${unit.coverage}% line coverage |`,
-    `| End to end (Playwright) | ${e2e.ran ? `${e2e.expected} passed, ${e2e.unexpected} failed (playwright-report.json)` : 'not run: ' + e2e.note} |`,
-    '', unit.failures.length ? ['Failures:', ...unit.failures.map((f) => `- ${f}`)].join('\n') : 'No failures.',
-  ].join('\n');
-  c.writeText(path.join(reports, 'test-run.md'), md);
-  c.writeJson(path.join(reports, 'test-run.json'), { unit: { ...unit, tap: undefined }, e2e });
-  c.handoff(s.runId, 'test-run', {
-    mode: 'command', status: unit.failed === 0 ? 'done' : 'failed', summary: `Unit and API: ${unit.passed}/${unit.total} passed, ${unit.coverage}% coverage. End to end: ${e2e.ran ? `${e2e.expected} passed, ${e2e.unexpected} failed in a real browser` : 'not run (Playwright not installed)'}.`,
-    inputs: [s.app], outputs: ['reports/test-run.md', 'reports/unit-tests.tap'], checks: [{ name: 'unit', ok: unit.failed === 0, detail: `${unit.passed}/${unit.total}` }, { name: 'e2e', ok: e2e.ran ? e2e.ok : true, detail: e2e.ran ? `${e2e.expected} passed` : 'skipped' }], next: 'review',
-  });
-  setStage(s, 'test-run', unit.failed === 0 && (!e2e.ran || e2e.ok) ? 'done' : 'failed');
-  say(md);
+  const ns = nextStage(run);
+  if (!ns) { say(`${run.key} is complete. ${run.release ? `Released as ${run.release.version}.` : ''}`); return; }
+  if (ns.mode === 'human') return waitAtGate(run, ns.id);
+  if (ns.mode === 'model') return handOut(run, ns.id);
+  return runCommandStage(run, ns.id);
 }
 
-function separationOfDuties(s, approver) {
-  // Deck slide 7: requester, agent and approver must be three different identities.
+function waitAtGate(run, gate) {
+  if (gate === 'G1') {
+    const acs = testing.criteria(run.runId);
+    const answers = clarify.summary(run.runId);
+    say('Gate 1: plan approval. This is a human checkpoint: the agent that wrote the plan cannot approve it.');
+    say(`Requirements: results/${run.runId}/requirements.md`);
+    acs.forEach((a) => say(`  ${a.id}: ${a.text}`));
+    if (answers.length) { say('Decided by the person:'); answers.forEach((a) => say(`  Q${a.n}: ${a.question} -> ${a.answer}`)); }
+    say('\nA person types APPROVE G1 in the chat to continue, or REJECT G1 <what to change> to send it back.');
+    return;
+  }
+  say(`Gate 2: merge approval. Pull request #${run.pr ? run.pr.number : '?'}: ${run.pr ? run.pr.url : '(none)'}`);
+  say('A person reviews the pull request and types APPROVE G2 in the chat. The harness then posts the reviewer agent\'s note and the approval on the pull request, and a person merges on GitHub.');
+}
+
+function snapshot(run, stageId) {
+  const scope = (guard.STAGE_SCOPE[stageId] || []).map((s) => s.replace('{run}', run.runId));
+  const snap = {};
+  for (const s of scope) {
+    const files = c.exists(s) && fs.statSync(c.abs(s)).isFile() ? [s] : briefs.walk(s, () => true);
+    for (const f of files) snap[f] = c.sha256(c.readText(f));
+  }
+  return snap;
+}
+function changedSince(snap, run, stageId) {
+  const now = snapshot(run, stageId);
+  return Object.keys(now).filter((f) => now[f] !== snap[f]);
+}
+
+async function handOut(run, stageId, extra = {}) {
+  const ps = planned(run, stageId);
+  const attempt = (run.attempts[stageId] || 0) + 1;
+  const model = ps.model;
+  const active = { id: stageId, agent: ps.agent, model: model.label, modelId: model.model, size: model.size, attempt, startedAt: c.now() };
+  const failures = (run.lastFailures && run.lastFailures[stageId]) || (run.rework && run.rework.stage === stageId ? [`Sent back at the gate by ${run.rework.by}: ${run.rework.reason}`] : null);
+  const b = briefs.build(run, stageId, active, { failures });
+  const briefFile = path.join(c.runDir(run.runId), 'briefs', `${stageId}-${attempt}.md`);
+  c.writeText(briefFile, b.brief);
+  active.brief = c.rel(briefFile);
+  active.snapshot = snapshot(run, stageId);
+  run.attempts[stageId] = attempt;
+  run.activeStage = active;
+  run.stageStatus[stageId] = 'running';
+  if (run.lastFailures) delete run.lastFailures[stageId];
+  c.saveRun(run);
+  tokens.startModelStage(run.runId, stageId, { agent: ps.agent, model: model.label, size: model.size, brief: b.brief, agentPromptFile: b.agentPrompt, steeringFiles: b.steering, contextFiles: b.read.filter((f) => c.exists(f) && fs.statSync(c.abs(f)).isFile()), fullContextFiles: b.full, attempt });
+  c.event(run.runId, 'stage.handed', { stage: stageId, agent: ps.agent, model: model.label, attempt });
+  audit.append('stage.handed', { run: run.runId, stage: stageId, agent: ps.agent, model: model.model, attempt });
+  printHandout(run, active, false);
+}
+
+function printHandout(run, active, again) {
+  const st = stagesLib.byId(active.id);
+  const t = tokens.load(run.runId).stages[active.id] || {};
+  say(`${again ? 'Still with the agent: ' : ''}${st.title} (${st.phase}) · attempt ${active.attempt}`);
+  say(`Hand this to: ${active.agent} · model ${active.model}, chosen by the router for a tier ${run.tier} story.`);
+  if (run.rework && run.rework.stage === active.id) say(`Sent back at the gate by ${run.rework.by}: "${run.rework.reason}". That reason is at the top of the brief.`);
+  if (t.packedContext) say(`Context packed into the brief: ~${c.fmtInt(t.packedContext)} tokens (the whole repository would be ~${c.fmtInt(t.fullContext)}).`);
+  say('');
+  say(`DELEGATE NOW: invoke the sub-agent ${active.agent} with exactly this task: "Read your brief at ${active.brief} and follow it."`);
+  say(`When it replies DONE, run: node harness/run.js done ${active.id}`);
+  say('If it replies QUESTIONS PENDING, run: node harness/run.js question, and show the person the question exactly as printed.');
+}
+
+// ---------------------------------------------------------------- done
+async function done() {
+  const run = needRun();
+  const stageId = args[1] || (run.activeStage && run.activeStage.id);
+  const active = run.activeStage;
+  if (!active || active.id !== stageId) c.fail(`${stageId || 'That stage'} is not with an agent right now${active ? ` (${active.id} is)` : ''}.`);
+  const d = clarify.load(run.runId);
+  const waiting = d.items.filter((q) => q.stage === stageId && ['open', 'queued'].includes(q.status));
+  if (waiting.length) c.fail(`${waiting.length} question(s) from this stage are still waiting for the person. Show them: node harness/run.js question`);
+  if (!active.fallback && d.items.some((q) => q.stage === stageId && q.status === 'answered' && new Date(q.answer.at) > new Date(active.startedAt))) {
+    c.fail(`The person answered this stage's questions after it was handed out, so the agent has not seen the answers yet. Run node harness/run.js next to hand ${stageId} back to ${active.agent} with the answers.`);
+  }
+  const R = `results/${run.runId}`;
   const problems = [];
-  if (approver === s.requester) problems.push(`approver "${approver}" is the requester`);
-  if (approver === s.agentIdentity) problems.push('an agent identity cannot approve');
-  return problems;
-}
-
-function stageCompliance(s) {
-  const comp = c.run('bun .kiro/tools/qz-platform-compliance.ts', { quiet: true });
-  const audit = c.run('bun .kiro/tools/qz-platform-audit.ts verify', { quiet: true });
-  const gates = c.readJson(gatesFile(s), {});
-  const g1 = gates['G1'];
-  const sod = g1 ? separationOfDuties(s, g1.approvedBy) : ['G1 not approved yet'];
-  const st = stageStatus(s);
-  const required = ['checks', 'test-run'];
-  const missing = required.filter((id) => !st[id] || st[id].status !== 'done');
-  const ok = comp.ok && audit.ok && sod.length === 0 && missing.length === 0;
-  const list = [
-    { name: 'qz-platform compliance', ok: comp.ok, detail: comp.out.trim().split('\n').slice(-1)[0] },
-    { name: 'audit chain', ok: audit.ok, detail: audit.out.trim() },
-    { name: 'separation of duties at G1', ok: sod.length === 0, detail: sod.join('; ') || `requester ${s.requester}, approver ${g1 && g1.approvedBy}, agent ${s.agentIdentity}` },
-    { name: 'required stages done', ok: missing.length === 0, detail: missing.length ? `missing: ${missing.join(', ')}` : required.join(', ') },
-  ];
-  c.writeText(path.join(c.resultsDir(s.runId), 'reports', 'compliance.md'), `# Compliance — ${s.runId}\n\n${list.map((x) => `- ${x.ok ? 'PASS' : 'FAIL'} ${x.name}: ${x.detail}`).join('\n')}\n\n\`\`\`\n${comp.out.trim()}\n\`\`\`\n`);
-  c.handoff(s.runId, 'compliance', {
-    mode: 'command', status: ok ? 'done' : 'failed', summary: ok ? 'Compliance proven by code: guardrails held, audit chain intact, duties separated, all required stages done. Ready for G2.' : 'Compliance failed; see checks.',
-    outputs: ['reports/compliance.md'], checks: list, next: ok ? 'gate approve G2 (a person who is not the requester)' : 'fix and rerun',
-  });
-  setStage(s, 'compliance', ok ? 'done' : 'failed');
-  for (const x of list) say(`  ${x.ok ? 'ok  ' : 'FAIL'} ${x.name}: ${x.detail}`);
-  if (!ok) { process.exitCode = 1; return; }
-  if (s.scm && s.issue) {
-    const issue = tracker.get(s.issue);
-    const stageChecks = ['checks', 'test-design', 'test-run', 'review', 'compliance'].filter((id) => st[id] || id === 'compliance').map((id) => ({ name: id, ok: id === 'compliance' ? true : st[id].status === 'done' }));
-    const mr = scm.openMergeRequest({ run: s.runId, issueKey: s.issue, title: issue.summary, branch: s.scm.branch, base: s.scm.base, baseSha: s.scm.baseSha, appRel: s.app, traceId: s.traceId, checks: stageChecks });
-    c.trace(s.runId, 'scm.merge_request.opened', { mr: mr.id, files: mr.files.length, additions: mr.additions, deletions: mr.deletions });
-    tracker.transition(s.issue, 'In Review', HARNESS_ID, `Merge request ${mr.id} opened: ${mr.source} -> ${mr.target}, ${mr.files.length} files (+${mr.additions} -${mr.deletions}), ${stageChecks.length}/${stageChecks.length} checks passed. Waiting for a person to approve (G2) and merge.`);
-    tracker.link(s.issue, 'mergeRequest', mr.id);
-    say(`Merge request ${mr.id} opened by ${scm.BOT.name}: ${mr.source} -> ${mr.target}, ${mr.files.length} files (+${mr.additions} -${mr.deletions}).`);
-    say(`Jira ${s.issue}: In Progress -> In Review. A person approves and merges ${mr.id} in the console: http://localhost:${CONSOLE_PORT}`);
-  }
-}
-
-function stageHandoff(s) {
-  const gates = c.readJson(gatesFile(s), {});
-  const mr = s.scm ? scm.forRun(s.runId) : null;
-  if (mr && mr.status !== 'merged') { setStage(s, 'handoff', 'blocked'); return say(`${mr.id} is not merged yet. A person merges it in the console (http://localhost:${CONSOLE_PORT}) or types MERGE ${mr.id} in the chat. Agents cannot merge.`); }
-  if (mr) {
-    const rel = scm.release(mr.id, mr.mergedBy, `Work item ${s.issue}. Run ${s.runId}, trace ${s.traceId}. Evidence: observability/${s.runId}/.`);
-    const notes = [`# Release ${rel.version}`, '', `- Story: ${s.issue} — ${mr.title.replace(/^[^:]+:\s*/, '')}`, `- Merge request: ${mr.id} (${mr.source} -> ${mr.target}), merged by ${mr.mergedBy} at ${mr.mergedAt}`, `- Commit: ${rel.sha}`, `- Changes: ${mr.files.length} files, +${mr.additions} -${mr.deletions}`, `- Approved at G1 by ${(gates.G1 || {}).approvedBy}, at G2 by ${(gates.G2 || {}).approvedBy}`, `- Environment: ${rel.environment}`, `- Evidence: observability/${s.runId}/ (trace ${s.traceId})`, ''].join('\n');
-    c.writeText(path.join(c.resultsDir(s.runId), 'release-notes.md'), notes);
-    // "Deploy": restart the app if it is being served, so the released build is what people see.
-    const served = c.readJson(path.join(c.OBS, 'serve.json'), {})[s.app];
-    if (served) { c.run(`node harness/run.js serve ${s.app} --port ${served.port}`, { quiet: true }); say(`Deployed ${rel.version} to the local environment: http://localhost:${served.port}`); }
-    tracker.transition(s.issue, 'Done', HARNESS_ID, `Released ${rel.version} (tag on ${rel.sha}) from ${mr.id}, merged by ${mr.mergedBy}. Release notes: results/${s.runId}/release-notes.md.`);
-    tracker.link(s.issue, 'release', rel.version);
-    c.trace(s.runId, 'release.tagged', rel);
-    say(`Release ${rel.version} tagged on ${rel.sha}. Jira ${s.issue}: In Review -> Done.`);
-  }
-  report();
-  const ok = gates.G2 && gates.G2.approvedBy;
-  c.handoff(s.runId, 'handoff', {
-    mode: 'command', status: ok ? 'done' : 'blocked', summary: ok ? (mr ? `Run complete. ${mr.id} merged by ${mr.mergedBy}, released as ${mr.release ? mr.release.version : scm.find(mr.id).release.version}; Jira ${s.issue} is Done. Evidence in observability/${s.runId}, deliverables in results/${s.runId}.` : `Run complete. Evidence bundle in observability/${s.runId}, deliverables in results/${s.runId}.`) : 'G2 is not approved; the run stays open.',
-    outputs: ['summary.md', 'credits.json', 'results index', ...(mr ? ['release-notes.md'] : [])], next: ok ? null : 'gate approve G2',
-  });
-  setStage(s, 'handoff', ok ? 'done' : 'blocked');
-}
-
-// ---------- model stages ----------
-function brief(s, st) {
-  const sp = stagePlan(s, st.id);
-  const lines = [
-    `Stage ${st.id} runs on a model. In Kiro, pick the agent "${sp.agent}" (model ${sp.model}, tier ${sp.tier}) and send:`, '',
-    `  Run stage ${st.id} for run ${s.runId}. Work item: ${s.workItem}. App: ${s.app || '-'}. Trace: ${s.traceId}.`, '',
-    `The agent writes its outputs to results/${s.runId}/ and ends with:`,
-    `  node harness/run.js done ${st.id} "<one-line summary>" --turns <n>`,
-  ];
-  say(lines.join('\n'));
-}
-
-function done() {
-  const s = c.activeRun();
-  const id = args[1];
-  const st = c.cfg.stages.find((x) => x.id === id);
-  if (!st || st.mode !== 'model') fail('done <model-stage-id> "<summary>" [--turns n] [--outputs a,b]');
-  const sp = stagePlan(s, id);
-  const turns = Number(flag('--turns') || 0);
-  const outputs = (flag('--outputs') || '').split(',').filter(Boolean);
-  c.handoff(s.runId, id, { mode: 'model', model: sp.model, tier: sp.tier, status: 'done', by: `${sp.agent} (${s.agentIdentity})`, summary: args[2] || `${id} done`, outputs, next: nextStageId(s, id) });
-  setStage(s, id, 'done', { turns, model: sp.model });
-  c.trace(s.runId, 'model.stage.done', { stage: id, model: sp.model, turns });
-  say(`${id} recorded (${sp.model}, ${turns} turn(s)).`);
-}
-
-// ---------- flow ----------
-function nextStageId(s, afterId) {
-  const p = c.readJson(runPlanFile(s));
-  const idx = p.stages.findIndex((x) => x.id === afterId);
-  const st = stageStatus(s);
-  return (p.stages.slice(idx + 1).find((x) => x.mode !== 'skipped' && !(st[x.id] && st[x.id].status === 'done')) || {}).id || null;
-}
-
-function next() {
-  const s = c.activeRun();
-  const p = c.readJson(runPlanFile(s));
-  if (!p) return say('No plan yet (readiness failed?). Fix the work item and start again.');
-  const st = stageStatus(s);
-  const gates = c.readJson(gatesFile(s), {});
-  for (const stage of p.stages) {
-    if (stage.mode === 'skipped') continue;
-    const done = st[stage.id] && st[stage.id].status === 'done';
-    if (done) {
-      if (stage.gate && !gates[stage.gate.split(' ')[0]]) return say(`Waiting at gate ${stage.gate}. A person runs: node harness/run.js gate approve ${stage.gate.split(' ')[0]} --by <name>`);
-      continue;
+  if (stageId === 'requirements') {
+    const md = c.readText(`${R}/requirements.md`);
+    if (!md) problems.push(`${R}/requirements.md is missing`);
+    else {
+      const acs = testing.criteria(run.runId);
+      if (acs.length < 2) problems.push('fewer than 2 acceptance criteria in the form "- AC1: Given ..., when ..., then ..."');
+      if (acs.some((a) => !a.given || !a.when || !a.then)) problems.push(`not Given/When/Then: ${acs.filter((a) => !a.then).map((a) => a.id).join(', ')}`);
+      if (!/^##\s+Scope/im.test(md)) problems.push('no Scope section');
     }
-    if (stage.id === 'handoff' && s.scm) {
-      const mr = scm.forRun(s.runId);
-      if (mr && mr.status !== 'merged') return say(`Waiting for a person to merge ${mr.id} (${mr.source} -> ${mr.target}). Merge it in the console: http://localhost:${CONSOLE_PORT}, or type MERGE ${mr.id} in the chat. Agents cannot merge.`);
-    }
-    if (stage.mode === 'command') return say(`Next: ${stage.id} (command, no credits)\n  ${stage.run}`);
-    return brief(s, stage);
+  } else if (stageId === 'design') {
+    if (!c.exists(`${R}/design.md`)) problems.push(`${R}/design.md is missing`);
+  } else if (stageId === 'build') {
+    if (!changedSince(active.snapshot, run, 'build').some((f) => f.startsWith(APP))) problems.push(`no change under ${APP}`);
+  } else if (stageId === 'test-finish') {
+    problems.push(...testing.specLint(run.generatedSpecs || []));
+  } else if (stageId === 'review') {
+    for (const f of ['review-notes.md', 'pr-description.md', 'pr-comment.md']) if (!c.exists(`${R}/${f}`)) problems.push(`${R}/${f} is missing`);
+    const pd = c.readText(`${R}/pr-description.md`);
+    for (const h of ['Summary', 'What changed', 'How I tested']) if (pd && !new RegExp(`^#+\\s*${h}`, 'im').test(pd)) problems.push(`pr-description.md has no "${h}" section`);
   }
-  say('Run complete.');
+  if (problems.length) {
+    say(`${stageId} is not finished yet. Send these back to ${active.agent} (same brief, plus this list):`);
+    problems.forEach((p) => say(`- ${p}`));
+    return;
+  }
+  const outputs = changedSince(active.snapshot, run, stageId);
+  if (stageId === 'requirements') {
+    const ans = clarify.summary(run.runId);
+    const md = c.readText(`${R}/requirements.md`);
+    if (ans.length && !/^##\s+Decisions from the person/im.test(md)) {
+      c.writeText(`${R}/requirements.md`, `${md.trimEnd()}\n\n## Decisions from the person\n\n${ans.map((a) => `- Q${a.n}: ${a.question} -> ${a.answer} (${a.by})`).join('\n')}\n\n<!-- added by the QualiZeal harness from the recorded answers -->\n`);
+    }
+  }
+  tokens.doneModelStage(run.runId, stageId, { outputFiles: outputs, fallback: !!active.fallback });
+  run.stageStatus[stageId] = 'done';
+  run.activeStage = null;
+  c.saveRun(run);
+  c.handoff(run.runId, stageId, { mode: 'model', status: 'done', agent: active.agent, model: active.model, attempt: active.attempt, outputs, fallback: !!active.fallback, summary: `${active.agent} finished ${stageId}${active.fallback ? ' (prepared fallback applied)' : ''}: ${outputs.length} file(s).` });
+  c.event(run.runId, 'stage.done', { stage: stageId, agent: active.agent, model: active.model, files: outputs.length, fallback: !!active.fallback });
+  audit.append('stage.done', { run: run.runId, stage: stageId, agent: active.agent, outputs });
+  const tt = tokens.stageTotals(tokens.load(run.runId).stages[stageId]);
+  say(`${stagesLib.byId(stageId).title} done by ${active.agent} (${active.model}): ${outputs.length} file(s) · ~${c.fmtInt(tt.input + tt.output)} tokens estimated.`);
+  outputs.slice(0, 12).forEach((f) => say(`  ${f}`));
+  const ns = nextStage(run);
+  if (ns && ns.id === 'G1') { say(''); waitAtGate(run, 'G1'); } else if (ns) say(`\nNext: node harness/run.js next (${ns.title}).`);
 }
 
-function stage() {
-  const s = c.activeRun();
-  const id = args[1];
-  const st = c.cfg.stages.find((x) => x.id === id);
-  if (!st) fail(`Unknown stage ${id}. Stages: ${c.cfg.stages.map((x) => x.id).join(', ')}`);
-  const fns = { readiness: stageReadiness, route: stageRoute, 'test-design': stageTestDesign, checks: stageChecks, 'test-scripts': stageTestScripts, 'test-run': stageTestRun, compliance: stageCompliance, handoff: stageHandoff };
-  if (st.mode === 'model') return brief(s, st);
-  c.trace(s.runId, 'stage.start', { stage: id, mode: 'command' });
-  fns[id](s);
+// ---------------------------------------------------------------- command stages
+async function runCommandStage(run, id) {
+  const R = `results/${run.runId}`;
+  const budget = router.routing().retryBudget || 2;
+  const finish = (summary) => {
+    run.stageStatus[id] = 'done';
+    c.saveRun(run);
+    c.handoff(run.runId, id, { mode: 'command', status: 'done', summary });
+    c.event(run.runId, 'stage.done', { stage: id, by: 'script' });
+    audit.append('stage.done', { run: run.runId, stage: id, by: 'script' });
+  };
+  const sendBack = (to, failures, why) => {
+    run.retries[to] = (run.retries[to] || 0) + 1;
+    run.lastFailures = run.lastFailures || {};
+    run.lastFailures[to] = failures;
+    if (run.retries[to] > budget) {
+      run.stageStatus[id] = 'failed'; c.saveRun(run);
+      c.event(run.runId, 'stage.escalated', { stage: id, to, failures });
+      say(`\nSTOP: the retry budget (${budget}) for ${to} is used up. A person decides what happens next. Failures:\n${failures.map((f) => `- ${f}`).join('\n')}`);
+      return;
+    }
+    run.stageStatus[id] = 'pending'; run.stageStatus[to] = 'pending';
+    const order = run.plan.stages.map((s) => s.id);
+    for (const s of order.slice(order.indexOf(to) + 1, order.indexOf(id))) run.stageStatus[s] = 'pending';
+    c.saveRun(run);
+    c.event(run.runId, 'stage.sent-back', { stage: id, to, retry: run.retries[to], failures });
+    say(`\n${why}: back to ${planned(run, to).agent} with the exact failures (retry ${run.retries[to]} of ${budget}). Run node harness/run.js next.`);
+  };
+
+  if (id === 'test-design') {
+    const t = testing.testDesign(run);
+    tokens.commandStage(run.runId, id, { inputs: [`${R}/requirements.md`], outputs: [`${R}/test-cases.md`, `${R}/traceability.json`] });
+    finish(`${t.cases.length} test cases from ${t.acs.length} criteria.`);
+    say(`Test design (script, no model): ${t.cases.length} test cases from ${t.acs.length} acceptance criteria, coverage ${t.acs.length}/${t.acs.length} (100%), before any code exists.`);
+    say(c.table(t.cases.map((x) => [x.id, x.ac, x.type, x.then.slice(0, 70)]), ['Case', 'Criterion', 'Type', 'Checks that']));
+    say(`Written: ${R}/test-cases.md and traceability.json`);
+    say('\nNext: node harness/run.js next (hands the build to the developer agent).');
+    return;
+  }
+  if (id === 'checks') {
+    const r = testing.checks(run);
+    tokens.commandStage(run.runId, id, { inputs: r.files, outputText: r.unit.out.slice(0, 20000) });
+    say(`Checks (scripts, no model): ${r.results.filter((x) => x.ok).length}/${r.results.length} pass`);
+    say(c.table(r.results.map((x) => [x.ok ? 'pass' : 'FAIL', x.name, x.detail]), ['', 'Check', 'Detail']));
+    if (!r.ok) return sendBack('build', r.results.filter((x) => !x.ok).map((x) => `${x.name}: ${x.detail}`), 'Checks failed');
+    finish(r.results.map((x) => `${x.name} ok`).join(', '));
+    say('\nNext: node harness/run.js next (generates the end-to-end test skeletons).');
+    return;
+  }
+  if (id === 'test-scripts') {
+    const t = testing.testScripts(run);
+    run.generatedSpecs = [t.file];
+    tokens.commandStage(run.runId, id, { inputs: [`${R}/test-cases.md`], outputs: [t.file] });
+    finish(`${t.count} spec skeletons in ${t.file}.`);
+    say(`Test scripts (script, no model): ${t.count} Playwright spec skeletons written to ${t.file}, on the page-object framework, each step marked QZ-TODO for the automation agent.`);
+    say('\nNext: node harness/run.js next (hands the specs to the automation agent).');
+    return;
+  }
+  if (id === 'test-run') {
+    const r = testing.testRun(run);
+    tokens.commandStage(run.runId, id, { inputs: run.generatedSpecs || [], outputs: [`${R}/test-results.md`] });
+    say('Test run (scripts, no model):');
+    say(`  unit + API: ${r.unit.pass}/${r.unit.total} passed`);
+    say(r.e2e.ran ? `  end to end in a real browser (${r.e2e.browser}): ${r.e2e.passed}/${r.e2e.total} passed` : `  end to end: NOT RUN (${r.e2e.reason})`);
+    say(`  test cases executed: ${r.traced}/${r.cases}`);
+    if (!r.unit.ok) return sendBack('build', r.unit.failed.length ? r.unit.failed : ['unit or API tests failed'], 'Unit tests failed');
+    if (!r.e2e.ok || r.traced !== r.cases) {
+      if (!r.e2e.ran) { run.stageStatus[id] = 'failed'; c.saveRun(run); say('\nSTOP: the end-to-end tests could not run. Fix the browser setup (node harness/run.js preflight), then run node harness/run.js next again.'); return; }
+      return sendBack('test-finish', r.e2e.specs.filter((s) => s.status !== 'passed').map((s) => `${s.title}: ${s.error || s.status}`).concat(r.traced !== r.cases ? [`only ${r.traced}/${r.cases} test cases have an executed test`] : []), 'End-to-end tests failed');
+    }
+    c.writeText(`${R}/diff.patch`, scm.git(['diff', run.baseSha, '--', APP]).out + '\n' + scm.git(['ls-files', '--others', '--exclude-standard', '--', APP]).out.split('\n').filter(Boolean).map((f) => `\n+++ new file ${f}\n${c.readText(f)}`).join(''));
+    finish(`unit ${r.unit.pass}/${r.unit.total}, e2e ${r.e2e.passed}/${r.e2e.total}`);
+    say('\nNext: node harness/run.js next (hands the review and pull-request write-up to the reviewer agent).');
+    return;
+  }
+  if (id === 'compliance') {
+    const comp = compliance.run(run);
+    tokens.commandStage(run.runId, id, { inputs: [audit.FILE, ...briefs.walk(R, () => true)] });
+    say(`Compliance (scripts, no model): ${comp.ok ? 'COMPLIANT' : 'NOT COMPLIANT'} ${comp.checks.filter((x) => x.ok).length}/${comp.checks.length}`);
+    say(c.table(comp.checks.map((x) => [x.ok ? 'pass' : 'FAIL', x.name, x.detail.length > 90 ? `${x.detail.slice(0, 87)}...` : x.detail]), ['', 'Check', 'Detail']));
+    if (!comp.ok) { run.stageStatus[id] = 'failed'; c.saveRun(run); c.event(run.runId, 'stage.failed', { stage: id }); say('\nSTOP: no pull request without compliance. The failing checks above say why.'); return; }
+    // Commit the agents' work under the harness identity, with trailers that tie it to the run.
+    const route = run.plan.stages.filter((s) => s.mode === 'model').map((s) => `${s.agent} (${s.model.model})`).join(', ');
+    const g1 = gates.load(run.runId).G1;
+    const tt = tokens.report(run);
+    const sha = scm.commitWork([APP, R], [`${run.key}: ${run.summary}`, '', `Delivered by the QualiZeal harness after every check and compliance passed.`, '', `QZ-Run: ${run.runId}`, `QZ-Trace: ${run.traceId}`, `QZ-Agents: ${route}`, `QZ-Gate-G1: approved by ${g1.approvedBy}`, `QZ-Tokens: ~${tt.total.tokens} estimated`].join('\n'));
+    const st = scm.stats(run.baseSha, run.branch);
+    run.commit = sha;
+    const cfg = scm.gh();
+    const checksRec = c.readJson(path.join(c.runDir(run.runId), 'checks.json'));
+    const testRec = c.readJson(path.join(c.runDir(run.runId), 'test-run.json'));
+    const body = `${c.readText(`${R}/pr-description.md`).trim()}\n\n${report.prEvidence(run, comp, checksRec, testRec)}`;
+    if (cfg) {
+      const pr = await scm.openOrUpdatePR(cfg, { branch: run.branch, base: run.base, title: `${run.key}: ${run.summary}`, body });
+      run.pr = { ...pr, files: st.files.length, additions: st.additions, deletions: st.deletions };
+    } else {
+      c.writeText(`${R}/pull-request-preview.md`, body);
+      run.pr = null;
+    }
+    let jira = '';
+    try {
+      const t = await tracker.transition(run.key, 'In Review');
+      run.jiraStatus = t.ok ? t.to : run.jiraStatus;
+      jira = t.ok ? `${t.from} -> ${t.to}` : `stays ${run.jiraStatus} (${t.reason})`;
+      if (run.pr) { await tracker.link(run.key, run.pr.url, `Pull request #${run.pr.number}: ${run.key} ${run.summary}`); await tracker.comment(run.key, `Pull request #${run.pr.number} opened on GitHub after compliance passed: ${run.pr.url}. It waits for a person to approve (APPROVE G2 in Kiro) and merge.`); }
+    } catch (e) { jira = `not updated: ${e.message}`; }
+    c.saveRun(run);
+    finish(run.pr ? `PR #${run.pr.number} opened.` : 'PR preview written (no GitHub connection).');
+    say('');
+    say(`Committed ${sha || '(nothing new)'} on ${run.branch} as ${c.BOT.name}: ${st.files.length} files, +${st.additions} -${st.deletions}.`);
+    say(run.pr ? `Pull request #${run.pr.number} ${run.pr.reused ? 'updated' : 'opened'} on GitHub: ${run.pr.url}` : `GitHub is not connected, so the pull request body was written to ${R}/pull-request-preview.md.`);
+    say(`Jira ${run.key}: ${jira}.`);
+    say('\nNext: Gate 2. A person reviews the pull request and types APPROVE G2 in the chat. Agents cannot approve or merge.');
+    return;
+  }
+  if (id === 'release') return release(run);
+  c.fail(`${id} is not a scripted stage.`);
 }
 
-function gate() {
-  const s = c.activeRun();
-  if (args[1] !== 'approve') fail('gate approve <G1|G2> [--by name]');
-  const id = args[2];
-  const by = flag('--by') || c.whoAmI();
-  const problems = separationOfDuties(s, by);
-  if (problems.length) fail(`Separation of duties: ${problems.join('; ')}. Use --by <a different person>.`);
-  const p = c.readJson(runPlanFile(s));
-  const gateStage = p.stages.find((x) => x.gate && x.gate.startsWith(id));
-  const st = stageStatus(s);
-  if (!gateStage || !st[gateStage.id] || st[gateStage.id].status !== 'done') fail(`${id} cannot be approved: stage "${gateStage && gateStage.id}" is not done.`);
-  const gates = c.readJson(gatesFile(s), {});
-  gates[id] = { name: gateStage.gate, approvedBy: by, approvedAt: c.now(), afterStage: gateStage.id, requester: s.requester };
-  c.writeJson(gatesFile(s), gates);
-  c.trace(s.runId, 'gate.approved', { gate: id, by });
-  c.handoff(s.runId, `gate-${id}`, { mode: 'human', status: 'approved', by, summary: `${gateStage.gate}: approved by ${by} (requester ${s.requester}, agent ${s.agentIdentity}: three identities).`, next: nextStageId(s, gateStage.id) });
-  if (s.issue) tracker.comment(s.issue, by, `${gateStage.gate}: approved (run ${s.runId}).`);
-  if (id === 'G2' && s.scm) { const mr = scm.forRun(s.runId); if (mr) { scm.approve(mr.id, by); say(`${mr.id} approved by ${by}. Ready to merge.`); } }
-  say(`${id} approved by ${by}.`);
+async function release(run) {
+  const g2 = gates.load(run.runId).G2;
+  if (!g2) c.fail('Gate 2 is not approved yet. A person types APPROVE G2.');
+  const cfg = scm.gh();
+  if (!cfg || !run.pr) c.fail('There is no GitHub pull request for this run.');
+  const pr = await scm.pr(cfg, run.pr.number);
+  if (!pr.merged) {
+    say(`Waiting for a person to merge pull request #${pr.number} on GitHub (${pr.state}${pr.approvals.length ? `, approved on GitHub by ${pr.approvals.map((a) => a.by).join(', ')}` : ''}): ${pr.url}`);
+    say('The harness cannot merge it. Run node harness/run.js next again after the merge.');
+    return;
+  }
+  const selfMerge = pr.author && pr.mergedBy && pr.mergedBy.toLowerCase() === pr.author.toLowerCase();
+  if (!pr.mergedBy || (selfMerge && !cfg.singleAccount)) {
+    c.event(run.runId, 'release.refused', { reason: 'merged by the PR author' });
+    c.fail(`#${pr.number} was merged by ${pr.mergedBy}, the account that opened it for the harness. Separation of duties: a different person merges. Not released.`);
+  }
+  const approvers = pr.approvals.filter((a) => a.by.toLowerCase() !== (pr.author || '').toLowerCase());
+  const approvedBy = approvers.length ? approvers[approvers.length - 1].by : `${g2.approvedBy} (in Kiro)`;
+  if (selfMerge) {
+    c.event(run.runId, 'release.single-account', { account: pr.mergedBy, g2: g2.approvedBy });
+    audit.append('scm.single-account-merge', { run: run.runId, pr: pr.number, account: pr.mergedBy, g2: g2.approvedBy });
+    say(`Single-account demo: ${pr.mergedBy} opened and merged #${pr.number}. The human decision is Gate 2, approved in Kiro by ${g2.approvedBy}; GitHub-level separation of duties needs a second account.`);
+  }
+  const head = scm.syncMain(cfg, run.base);
+  run.merge = { mergedBy: pr.mergedBy, mergedAt: pr.mergedAt, approvedBy, sha: head };
+  c.event(run.runId, 'pr.merged', { pr: pr.number, by: pr.mergedBy });
+  audit.append('scm.merged', { run: run.runId, pr: pr.number, by: pr.mergedBy, approvedBy, sha: head });
+  const version = scm.nextVersion();
+  const rel = await scm.tag(cfg, version, `${run.key}: ${run.summary}\n\nMerged by ${pr.mergedBy}. Run ${run.runId}, trace ${run.traceId}.`);
+  run.release = rel;
+  run.stageStatus.release = 'done';
+  run.status = 'done';
+  run.finishedAt = c.now();
+  c.saveRun(run);
+  // Written after the merge, so they go to the run's records (git-ignored) rather than into results/, which is on main.
+  const R = c.rel(c.runDir(run.runId));
+  c.writeText(`${R}/release-notes.md`, [`# Release ${version}`, '', `- Story: ${run.key} ${run.summary} (${run.jiraUrl})`, `- Pull request #${pr.number}, merged by ${pr.mergedBy} at ${pr.mergedAt}, approved by ${approvedBy}`, `- Commit ${rel.sha}, tag ${version} (${rel.remote})`, `- Gate 1 by ${gates.load(run.runId).G1.approvedBy}, Gate 2 by ${g2.approvedBy}`, `- Evidence: observability/runs/${run.runId}/ (trace ${run.traceId})`, ''].join('\n'));
+  tokens.commandStage(run.runId, 'release', { outputs: [`${R}/release-notes.md`], inputText: `${pr.title || ''}\n${version}` });
+  c.writeText(`${R}/token-report.md`, `# Tokens · ${run.key}\n\n${report.tokensMarkdown(run)}\n`);
+  c.writeText(`${R}/token-report.txt`, report.tokensText(run));
+  c.handoff(run.runId, 'release', { mode: 'command', status: 'done', summary: `Released ${version} from #${pr.number}, merged by ${pr.mergedBy}.` });
+  c.event(run.runId, 'release.tagged', { version, sha: rel.sha });
+  audit.append('release.tagged', { run: run.runId, version, sha: rel.sha });
+  let jira = '';
+  try {
+    const t = await tracker.transition(run.key, 'Done');
+    run.jiraStatus = t.ok ? t.to : run.jiraStatus;
+    jira = t.ok ? `${t.from} -> ${t.to}` : t.reason;
+    const tr = tokens.report(run);
+    await tracker.comment(run.key, [`Released ${version}. Pull request #${pr.number} merged by ${pr.mergedBy}; Gate 1 and Gate 2 approved by people in Kiro.`, `Tokens: ~${c.fmtInt(tr.total.tokens)} estimated across the agent stages, against ~${c.fmtInt(tr.baseline.tokens)} with no harness (${tr.saving.pct}% lower cost).`, `Evidence: run ${run.runId}, trace ${run.traceId}.`].join('\n'));
+  } catch (e) { jira = `not updated: ${e.message}`; }
+  try { await scm.comment(cfg, pr.number, report.runSummaryMarkdown(run, rel)); } catch (e) { say(`(Run summary not posted on the PR: ${e.message})`); }
+  c.saveRun(run);
+  say(`Merged on GitHub by ${pr.mergedBy} (approved by ${approvedBy}). Local main is at ${head}, the same commit as GitHub.`);
+  say(`Released ${version} (tag on ${rel.sha}, ${rel.remote}). Jira ${run.key}: ${jira}.`);
+  say(`Run summary with the token report posted on pull request #${pr.number}.`);
+  say('');
+  say(report.tokensText(run));
 }
 
-// HUMAN ONLY (the guard blocks agents): merge a merge request. Called by the console's Merge button and by
-// the chat hook when a person types "MERGE MR-n".
-function mergeCmd() {
-  const id = args[1];
-  const by = flag('--by') || c.whoAmI();
-  const mr = scm.find(id);
-  if (!mr) fail(`No merge request ${id}`);
-  const s = c.readJson(path.join(c.runDir(mr.run), 'run.json'));
-  const gates = c.readJson(gatesFile(s), {});
-  if (!gates.G2) fail(`${id} cannot be merged: gate G2 (merge approval) is not approved.`);
-  if (by === s.agentIdentity) fail('An agent identity cannot merge.');
-  const m = scm.merge(id, by);
-  c.trace(mr.run, 'scm.merged', { mr: id, by, sha: m.mergeSha });
-  c.handoff(mr.run, 'merge', { mode: 'human', status: 'done', by, summary: `${id} merged into ${m.target} by ${by} (merge commit ${m.mergeSha}).`, next: 'handoff (release)' });
-  if (m.issue) tracker.comment(m.issue, by, `Merged ${id} into ${m.target} (${m.mergeSha}).`);
-  say(`${id} merged into ${m.target} by ${by} (${m.mergeSha}). Next: node harness/run.js stage handoff (tags the release, Jira -> Done).`);
+// ---------------------------------------------------------------- questions
+async function ask() {
+  const run = needRun();
+  const f = args[1];
+  if (!f || !c.exists(f)) c.fail('Usage: node harness/run.js ask <questions.json>, a list of {"question", "options": [2-4], "why"}');
+  let list;
+  try { list = JSON.parse(c.readText(f)); } catch (e) { c.fail(`${f} is not valid JSON: ${e.message}`); }
+  const stage = run.activeStage ? run.activeStage.id : (nextStage(run) || {}).id;
+  const agent = run.activeStage ? run.activeStage.agent : 'qz-conductor';
+  const r = clarify.enqueue(run.runId, stage, agent, list);
+  if (!r.ok) { say(r.message); return; }
+  c.event(run.runId, 'questions.asked', { stage, agent, count: r.added, dropped: r.dropped });
+  audit.append('questions.asked', { run: run.runId, stage, agent, count: r.added });
+  say(`${r.added} question(s) recorded for the person${r.dropped ? ` (${r.dropped} over the limit of ${clarify.MAX} were not recorded)` : ''}. They will be shown one at a time.`);
+  say('Stop now and reply exactly: QUESTIONS PENDING. Nothing can change until the person answers.');
 }
 
+function question() {
+  const run = needRun();
+  const q = clarify.open(run.runId);
+  if (!q) {
+    const answered = clarify.summary(run.runId);
+    say(answered.length ? `No question is waiting. ${answered.length} answered. Run node harness/run.js next to continue.` : 'No question is waiting.');
+    return;
+  }
+  say(clarify.render(q, clarify.asked(run.runId)));
+}
+
+function answers() {
+  const run = needRun();
+  const d = clarify.load(run.runId);
+  if (!d.items.length) return say('No questions were asked in this run.');
+  say(c.table(d.items.map((q) => [`Q${q.n}`, q.stage, q.question.slice(0, 60), q.status === 'answered' ? (q.answer.key ? `(${q.answer.key}) ${q.answer.text}` : q.answer.text).slice(0, 50) : q.status, q.answer ? q.answer.by : '']), ['#', 'Stage', 'Question', 'Answer', 'By']));
+}
+
+// ---------------------------------------------------------------- reports
+function status() { say(report.statusText(needRun())); }
+function timeline() { say(report.timelineText(needRun())); }
+function tokensCmd() { const run = needRun(); say(args.includes('--md') ? report.tokensMarkdown(run) : report.tokensText(run)); }
 function credits() {
-  const s = c.activeRun();
-  const p = c.readJson(runPlanFile(s));
-  const st = stageStatus(s);
-  const rows = p.stages.map((x) => {
-    if (x.mode !== 'model') return { stage: x.id, mode: x.mode, model: '-', estimatedCredits: 0, measuredTurns: null };
-    const measured = st[x.id] && st[x.id].turns;
-    const turns = measured || x.estimatedTurns;
-    return { stage: x.id, mode: 'model', model: x.model, tier: x.tier, estimatedCredits: Math.round(turns * x.creditWeight * 10) / 10, measuredTurns: measured || null };
-  });
-  const ledger = { run: s.runId, traceId: s.traceId, tier: p.complexity.tier, rows, total: Math.round(rows.reduce((a, r) => a + r.estimatedCredits, 0) * 10) / 10, allModelPathEstimate: p.summary.allModelPathEstimate, actualFromKiroStatusBar: c.readJson(path.join(c.runDir(s.runId), 'credits.json'), {}).actualFromKiroStatusBar || null, note: p.summary.note };
-  c.writeJson(path.join(c.runDir(s.runId), 'credits.json'), ledger);
-  say(`Credit ledger — run ${s.runId} (tier ${p.complexity.tier})`);
-  for (const r of rows) say(`  ${r.stage.padEnd(14)} ${r.mode.padEnd(8)} ${String(r.model).padEnd(18)} ${r.mode === 'model' ? `${r.estimatedCredits} est${r.measuredTurns ? ` (${r.measuredTurns} turns measured)` : ''}` : '0'}`);
-  say(`  total estimate ${ledger.total} credits; the same item on an all-model path: about ${ledger.allModelPathEstimate}`);
-  if (ledger.actualFromKiroStatusBar !== null) say(`  actual (Kiro status bar): ${ledger.actualFromKiroStatusBar}`);
+  const run = needRun();
+  const [stage, n] = [args[1], args[2]];
+  if (!planned(run, stage) || !(Number(n) >= 0)) c.fail('Usage: node harness/run.js credits <stage> <credits Kiro showed>, for example credits build 1.06');
+  tokens.credits(run.runId, stage, n);
+  say(`Recorded ${n} Kiro credits for ${stage}.`);
 }
-
-function report() {
-  const s = c.activeRun();
-  const p = c.readJson(runPlanFile(s));
-  const st = stageStatus(s);
-  const gates = c.readJson(gatesFile(s), {});
-  credits();
-  const ledger = c.readJson(path.join(c.runDir(s.runId), 'credits.json'));
-  const handoffs = fs.existsSync(path.join(c.runDir(s.runId), 'handoffs')) ? fs.readdirSync(path.join(c.runDir(s.runId), 'handoffs')).filter((f) => f.endsWith('.md')) : [];
-  const md = [
-    `# Run ${s.runId}`, '', `Work item: ${s.workItem} · Trace: ${s.traceId} · Requester: ${s.requester} · Tier ${p.complexity.tier} (${p.complexity.points} pts)`, '',
-    '## Stages', '', '| # | Stage | Phase | Mode | Model | Status |', '|---|---|---|---|---|---|',
-    ...p.stages.map((x, i) => `| ${i + 1} | ${x.id} | ${x.phase} | ${x.mode} | ${x.model || '-'} | ${(st[x.id] || {}).status || (x.mode === 'skipped' ? 'skipped' : 'pending')} |`), '',
-    '## Gates', '', ...Object.entries(gates).map(([g, v]) => `- ${g} ${v.name}: approved by ${v.approvedBy} at ${v.approvedAt}`), Object.keys(gates).length ? '' : '- none yet', '',
-    `## Credits`, '', `Estimated ${ledger.total} (all-model path ~${ledger.allModelPathEstimate}). ${ledger.actualFromKiroStatusBar !== null ? `Actual from Kiro: ${ledger.actualFromKiroStatusBar}.` : 'Record the actual figure from the Kiro status bar with: node harness/run.js credits --actual <n>.'}`, '',
-    '## Handoffs', '', ...handoffs.map((h) => `- handoffs/${h}`), '',
-    '## Results', '', ...listTree(c.resultsDir(s.runId)).map((f) => `- ${f}`),
-  ].join('\n');
-  c.writeText(path.join(c.runDir(s.runId), 'summary.md'), md);
-  c.writeText(path.join(c.resultsDir(s.runId), 'README.md'), `# Results — ${s.runId}\n\nDeliverables of work item ${s.workItem}. Evidence for every step is in observability/${s.runId}/ (same trace id ${s.traceId}).\n\n${listTree(c.resultsDir(s.runId)).map((f) => `- ${f}`).join('\n')}\n`);
-  say(`Summary -> ${c.rel(path.join(c.runDir(s.runId), 'summary.md'))}`);
-}
-
-function listTree(dir, base = dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== 'node_modules') listTree(p, base, out); } else out.push(path.relative(base, p).split(path.sep).join('/'));
+function planCmd() {
+  const key = args[1];
+  if (key) {
+    const wi = workitems.load(key);
+    if (!wi) c.fail(`No work item for ${key}.`);
+    const p = router.plan(wi);
+    return say(report.planText({ plan: p }));
   }
-  return out;
+  say(report.planText(needRun()));
 }
 
-function status() {
-  const s = c.readJson(c.STATE);
-  if (!s) return say('No active run.');
-  const st = stageStatus(s);
-  const p = c.readJson(runPlanFile(s));
-  say(`Run ${s.runId} · trace ${s.traceId} · ${s.workItem} · tier ${p ? p.complexity.tier : '?'}`);
-  if (p) for (const x of p.stages) say(`  ${((st[x.id] || {}).status || (x.mode === 'skipped' ? 'skipped' : 'pending')).padEnd(8)} ${x.id}${x.model ? ` (${x.model})` : ''}`);
-  const gates = c.readJson(gatesFile(s), {});
-  say(`Gates: ${Object.keys(gates).length ? Object.entries(gates).map(([g, v]) => `${g} by ${v.approvedBy}`).join(', ') : 'none approved'}`);
+// ---------------------------------------------------------------- governance tools
+function guardCmd() {
+  const name = args[1];
+  const payload = guard.NAMED[name] || (name ? { tool_name: 'execute_pwsh', tool_input: { command: args.slice(1).join(' ') } } : null);
+  if (!payload) c.fail(`Usage: node harness/run.js guard <${Object.keys(guard.NAMED).join('|')}> (or a command in quotes)`);
+  const r = guard.check(payload);
+  const what = payload.tool_input.command || `write ${payload.tool_input.path}`;
+  audit.append('guard.explained', { tool: payload.tool_name, what, allow: r.allow, rule: r.hit ? r.hit.rule : null });
+  say(r.allow ? `ALLOW: ${what}` : `DENY [${r.hit.rule}] (tier ${r.hit.tier}): ${what}\n  ${r.hit.message}`);
+  say('The same check runs in the PreToolUse hook before every agent tool call in Kiro; a DENY there stops the call before it runs.');
 }
 
-function knowledge() {
-  const sub = args[1];
-  if (sub === 'index') { const r = kb.rebuildIndex(); say(`${r.index.count} record(s) indexed -> knowledge/index.json${r.lint.length ? `\nLint:\n  ${r.lint.join('\n  ')}` : ''}`); if (r.lint.length) process.exitCode = 1; return; }
-  if (sub === 'find') { const r = kb.findById(args[2]); return say(r ? `${r.id} (${r.type}, ${r.scope}, ${r.status}) ${r.file}\n\n${r.body}` : 'not found'); }
-  if (sub === 'tag') return say(kb.findByTag(args[2]).map((r) => `${r.id}  ${r.title}  [${r.tags.join(', ')}]`).join('\n') || 'none');
-  if (sub === 'scope') return say(kb.findByScope(args[2]).map((r) => `${r.id}  ${r.title}`).join('\n') || 'none');
-  if (sub === 'propose') {
-    const f = kb.propose({ id: flag('--id'), type: flag('--type') || 'learning', scope: flag('--scope') || 'global', tags: (flag('--tags') || '').split(',').filter(Boolean), owner: flag('--owner') || 'platform-team', title: flag('--title') || flag('--id'), body: flag('--body') || '', proposedBy: flag('--by') || 'qz-agent' });
-    const s = c.readJson(c.STATE); if (s) c.trace(s.runId, 'knowledge.proposed', { file: f });
-    return say(`Proposal written to ${f}. A person reviews it; it becomes a record only when moved to knowledge/records/.`);
-  }
-  fail('knowledge <index|find <id>|tag <tag>|scope <scope>|propose --id X --title T --body B [--type --scope --tags --owner --by]>');
+function auditCmd() {
+  const v = audit.verify();
+  say(`Audit chain: ${v.ok ? 'intact' : 'BROKEN'}. ${v.detail}. File: ${c.rel(audit.FILE)}`);
+  if (!v.ok) process.exitCode = 1;
 }
 
+function integrityCmd() {
+  if (args[1] === 'write') { const r = integrity.write(); return say(`Integrity manifest written: ${r.aws} AWS AI-DLC files, ${r.qz} QualiZeal files.`); }
+  const r = integrity.check();
+  say(`Framework integrity: ${r.ok ? 'unchanged' : 'CHANGED'}. ${r.detail}`);
+}
 
-// ---------- serve an app for the browser (detached so the chat is not blocked) ----------
-function serve() {
-  const appRel = args[1];
-  const pidFile = path.join(c.OBS, 'serve.json');
-  const running = c.readJson(pidFile, {});
-  if (appRel === '--stop' || args.includes('--stop')) {
-    for (const [name, info] of Object.entries(running)) { try { process.kill(info.pid); } catch { /* already gone */ } say(`stopped ${name}`); }
-    fs.rmSync(pidFile, { force: true });
+function modelsCmd() {
+  const cfg = router.routing();
+  if (args[1] === 'set') {
+    const [size, id] = [args[2], args[3]];
+    if (!cfg.sizes[size] || !id) c.fail('Usage: node harness/run.js models set <small|medium|large> <model id from Kiro\'s model picker>');
+    cfg.sizes[size].model = id;
+    c.writeJson(path.join(c.GOV, 'model-routing.json'), cfg);
+    say(`${size} is now ${id}. Run node harness/run.js models apply to write it into the agents.`);
     return;
   }
-  if (!appRel || !fs.existsSync(path.join(c.ROOT, appRel, 'src', 'server.js'))) fail('serve apps/<name> [--port n] | serve --stop');
-  const port = Number(flag('--port') || (appRel.includes('qz-assistant') ? 3200 : 3000));
-  if (running[appRel]) { try { process.kill(running[appRel].pid); } catch { /* stale */ } }
-  const child = spawn(process.execPath, ['src/server.js'], { cwd: path.join(c.ROOT, appRel), env: { ...process.env, PORT: String(port) }, detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
-  running[appRel] = { pid: child.pid, port, startedAt: c.now() };
-  c.writeJson(pidFile, running);
-  say(waitForHealth(port) ? `${appRel} is running: http://localhost:${port}  (stop with: node harness/run.js serve --stop)` : `started ${appRel} but it did not answer on port ${port}`);
+  if (args[1] === 'apply') {
+    for (const [agent, size] of Object.entries(cfg.agents)) {
+      const f = path.join(c.ROOT, '.kiro', 'agents', `${agent}.md`);
+      const t = c.readText(f);
+      if (!t) continue;
+      const line = `model: "${cfg.sizes[size].model}"`;
+      c.writeText(f, /^model:.*$/m.test(t) ? t.replace(/^model:.*$/m, line) : t.replace(/^---\n/, `---\n${line}\n`));
+    }
+    say('Model ids written into .kiro/agents/qz-*.md. Kiro reads them the next time it hands work to each agent.');
+  }
+  say(c.table(Object.entries(cfg.agents).map(([agent, size]) => {
+    const t = c.readText(path.join(c.ROOT, '.kiro', 'agents', `${agent}.md`));
+    return [agent, size, cfg.sizes[size].model, (t.match(/^model:\s*"?([^"\n]+)"?/m) || [])[1] || '(chat model)'];
+  }), ['Agent', 'Size', 'Routing file', 'In agent file']));
+  say('\nTiers: ' + Object.entries(cfg.routing).map(([role, m]) => `${role} ${Object.entries(m).map(([t, a]) => `${t}=${a}`).join('/')}`).join(' · '));
 }
 
-// ---------- Jira setup: check the connection, create the demo stories ----------
-function jiraCmd() {
-  const sub = args[1];
-  if (!tracker.cloud.env()) fail('Jira Cloud is not configured: create .env.jira (see integrations/README.md). The local stand-in is in use.');
-  if (sub === 'check') {
-    const r = tracker.cloud.check();
-    say(`Connected to ${tracker.cloud.env().JIRA_BASE_URL} as ${r.user}.\nProject: ${r.project} (${r.style || 'classic'})\nIssue types: ${r.issueTypes.join(', ')}\nStatuses: ${r.statuses.join(', ') || '(not listed)'}`);
-    const st = tracker.cloud.loadState().map; if (Object.keys(st).length) say(`Demo stories: ${Object.entries(st).map(([k, v]) => `${k} -> ${v}`).join(', ')}`);
-    return;
+function plugins() {
+  const dir = path.join(c.ROOT, 'plugins');
+  const integ = integrity.check();
+  for (const n of fs.readdirSync(dir).filter((x) => fs.existsSync(path.join(dir, x, 'plugin.json')))) {
+    const p = c.readJson(path.join(dir, n, 'plugin.json'));
+    const files = Object.values(p.contributes || {}).flat();
+    const missing = files.filter((f) => !c.exists(f));
+    const changed = files.filter((f) => (integ.changed || []).includes(f));
+    say(`${p.name} ${p.version} · ${missing.length || changed.length ? 'NOT composed cleanly' : 'composed'}`);
+    say(`  ${p.description}`);
+    for (const [kind, list] of Object.entries(p.contributes || {})) say(`  ${kind.padEnd(10)} ${list.join(', ')}`);
+    if (missing.length) say(`  missing: ${missing.join(', ')}`);
+    if (changed.length) say(`  changed since the manifest: ${changed.join(', ')}`);
+    say('');
   }
+}
+
+async function jiraCmd() {
+  const sub = args[1] || 'check';
+  const i = tracker.info();
+  say(`Jira: ${i.mode} (${i.base}, project ${i.project})`);
   if (sub === 'seed') {
-    const story = (rel, extra = '') => {
-      const text = fs.readFileSync(path.join(c.ROOT, rel), 'utf8');
-      const body = text.split(/^##\s/m)[0].split('\n').filter((l) => l.trim() && !l.startsWith('#') && !l.startsWith('- ')).join(' ').trim();
-      const sections = text.split(/^##\s/m).slice(1).map((x) => `## ${x.trim()}`).join('\n\n');
-      const requester = (text.match(/^- requester:\s*(.+)$/m) || [])[1] || 'Delivery manager';
-      const app = (text.match(/^- app:\s*(\S+)/m) || [])[1];
-      return `${body}\n\nRequested by: ${requester}${app ? `\nApp: ${app}` : ''}${extra}\n\n${sections}`;
-    };
-    const out = tracker.cloud.seed([
-      { demoKey: 'WI-201', summary: 'Company assistant with voice, tested end to end', body: story('work-items/WI-201-company-assistant.md'), done: true, doneNote: 'Delivered through the QualiZeal harness: merge request MR-1, release v1.0.0 (reference run).' },
-      { demoKey: 'WI-202', summary: 'Clear the conversation', body: story('work-items/WI-202-clear-conversation.md') },
-      { demoKey: 'WI-999', summary: 'Make search better', body: story('work-items/WI-999-not-ready-example.md') },
-    ]);
-    say(out.join('\n'));
+    for (const wi of workitems.all()) { try { const r = await tracker.ensure(wi); say(`  ${r.key}: ${r.action} (${r.status})`); } catch (e) { say(`  ${wi.key}: FAILED ${e.message}`); } }
     return;
   }
-  fail('jira check | jira seed');
+  for (const wi of workitems.all()) {
+    try { const iss = await tracker.get(wi.key); say(`  ${wi.key}: ${iss ? `${iss.status} · ${iss.summary}` : 'not found'}`); } catch (e) { say(`  ${wi.key}: FAILED ${e.message}`); }
+  }
 }
 
-// ---------- the AI-DLC console (run view, Jira board, merge requests) ----------
-function consoleCmd() {
-  const pidFile = path.join(c.OBS, 'serve.json');
-  const running = c.readJson(pidFile, {});
-  if (running.console) { try { process.kill(running.console.pid); } catch { /* stale */ } delete running.console; }
-  if (args.includes('--stop')) { c.writeJson(pidFile, running); return say('console stopped'); }
-  const child = spawn(process.execPath, [path.join(c.ROOT, 'console', 'server.js')], { cwd: c.ROOT, env: { ...process.env, PORT: String(CONSOLE_PORT) }, detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
-  running.console = { pid: child.pid, port: CONSOLE_PORT, startedAt: c.now() };
-  c.writeJson(pidFile, running);
-  say(waitForHealth(CONSOLE_PORT) ? `AI-DLC console is running: http://localhost:${CONSOLE_PORT}` : `started the console but it did not answer on port ${CONSOLE_PORT}`);
+async function githubCmd() {
+  const sub = args[1] || 'doctor';
+  if (sub === 'doctor') {
+    const d = await scm.doctor();
+    say(d.rows.map((r) => `${r.status.padEnd(4)} ${r.name.padEnd(26)} ${r.detail}`).join('\n'));
+    if (d.login && (scm.gh() || {}).singleAccount) say(`\nSingle-account demo: ${d.login} opens the PR for the harness and a person merges it with the same account. Gate 2 in Kiro is the human approval.`);
+    else if (d.login) say(`\nReviewer: a GitHub account other than ${d.login} approves and merges. GitHub blocks self-approval, and the release refuses a merge by the account that opened the PR.`);
+    if (d.rows.some((r) => r.status === 'FAIL')) process.exitCode = 1;
+    return;
+  }
+  const run = needRun();
+  const cfg = scm.gh();
+  if (!cfg || !run.pr) c.fail('No GitHub pull request for this run.');
+  if (sub === 'status') { const p = await scm.pr(cfg, run.pr.number); say(`#${p.number} ${p.merged ? `merged by ${p.mergedBy}` : p.state}; approvals on GitHub: ${p.approvals.map((a) => a.by).join(', ') || 'none'}; ${p.url}`); return; }
+  if (sub === 'close') { const ok = await scm.close(cfg, run.pr.number, run.branch); say(`#${run.pr.number} closed${ok ? ` and ${run.branch} deleted on GitHub` : ''}. Now a person resets the demo: node demo/reset.js`); return; }
+  c.fail('Usage: node harness/run.js github doctor|status|close');
 }
 
-// ---------- preflight: is this laptop ready for the demo ----------
-function preflight() {
+// ---------------------------------------------------------------- human-only (the guard refuses these to agents)
+async function gateCmd() {
+  const [verb, gate] = [args[1], String(args[2] || '').toUpperCase()];
+  const by = (args.includes('--by') ? args[args.indexOf('--by') + 1] : '') || c.whoAmI();
+  const run = needRun();
+  if (verb === 'approve') return say((await gates.approve(run, gate, by, 'terminal')).message);
+  if (verb === 'reject') return say((await gates.reject(run, gate, by, args.slice(3).filter((x, i, a) => x !== '--by' && a[i - 1] !== '--by').join(' '))).message);
+  c.fail('Usage: node harness/run.js gate approve|reject G1|G2 [reason]');
+}
+function answerCmd() {
+  const run = needRun();
+  const r = clarify.answer(run.runId, args.slice(1).join(' '), c.whoAmI());
+  if (!r) return say('No question is waiting.');
+  say(`Answer recorded for Q${r.answered.n}.`);
+  if (r.next) say(clarify.render(r.next, r.total));
+}
+
+// ---------------------------------------------------------------- preflight and tour
+async function preflight() {
   const rows = [];
-  const chk = (name, r, detail) => rows.push(`${r ? 'ok  ' : 'FAIL'} ${name}${detail ? ` - ${detail}` : ''}`);
+  const chk = (name, ok, detail, level = 'FAIL') => rows.push([ok ? 'ok' : level, name, detail]);
   const major = Number(process.versions.node.split('.')[0]);
-  chk('node 22+', major >= 22, process.versions.node);
-  const bun = c.run('bun --version', { quiet: true }); chk('bun on PATH', bun.ok, bun.out.trim());
-  const doc = c.run('bun .kiro/tools/aidlc.ts doctor', { quiet: true }); chk('AI-DLC doctor', /0 problems/.test(doc.out), (doc.out.match(/\d+ problems?[^\n]*/) || [''])[0]);
-  const comp = c.run('bun .kiro/tools/qz-platform-compliance.ts', { quiet: true }); chk('qz-platform compliance', comp.ok, comp.out.trim().split('\n').pop());
-  const ut = checks.unitTests(path.join(c.ROOT, 'apps', 'qz-assistant')); chk('assistant unit/API tests', ut.failed === 0 && ut.total > 0, `${ut.passed}/${ut.total}`);
-  const pw = fs.existsSync(path.join(c.ROOT, 'apps', 'qz-assistant', 'node_modules', '@playwright', 'test'));
-  chk('Playwright runner installed', pw, pw ? 'end-to-end tests will run' : 'run: node demo/prep.js');
-  const k = kb.rebuildIndex(); chk('knowledge index', k.lint.length === 0, `${k.index.count} records`);
-  const st = c.readJson(c.STATE); chk('active run', !!st, st ? `${st.runId} (${st.workItem})` : 'none');
-  const br = scm.currentBranch(); chk('git on main, app clean', br === 'main' && scm.git(['status', '--porcelain', '--', 'apps/qz-assistant/src', 'apps/qz-assistant/public', 'apps/qz-assistant/test', 'apps/qz-assistant/e2e']).out === '', `branch ${br || 'none'}`);
-  const j = tracker.get('WI-202'); chk(`Jira ${j ? j.key : 'WI-202'} ready for the live run`, j && ['to do', 'backlog', 'open'].includes(String(j.status).toLowerCase()), j ? `${j.status} · ${tracker.mode()}` : 'missing');
-  chk('console files', fs.existsSync(path.join(c.ROOT, 'console', 'server.js')), `http://localhost:${CONSOLE_PORT} (start: node harness/run.js console)`);
-  say(rows.join('\n'));
+  chk('node 20+', major >= 20, process.versions.node);
+  const isRepo = scm.git(['rev-parse', '--is-inside-work-tree']).ok;
+  const branch = isRepo ? scm.currentBranch() : 'none';
+  const dirtyApp = isRepo ? scm.dirty([APP]) : [];
+  const run = c.activeRun();
+  const running = run && run.status === 'running';
+  chk('git repository, on main, app clean', isRepo && (branch === 'main' || running) && (!dirtyApp.length || running), isRepo ? `branch ${branch}${dirtyApp.length ? `, ${dirtyApp.length} uncommitted app file(s)` : ''}` : 'not a git repository');
+  const bun = c.run('bun --version');
+  chk('bun on PATH (AWS AI-DLC tools)', bun.ok, bun.ok ? bun.out : 'not found: install from bun.sh, then restart Kiro', 'warn');
+  const QZ_AGENTS = ['qz-conductor', 'qz-analyst', 'qz-architect', 'qz-developer', 'qz-developer-pro', 'qz-automation', 'qz-reviewer'];
+  const qzAgents = QZ_AGENTS.filter((a) => c.exists(`.kiro/agents/${a}.md`));
+  chk('QZ agents in .kiro/agents', qzAgents.length === QZ_AGENTS.length, `${qzAgents.length}/${QZ_AGENTS.length}`);
+  const qzHooks = fs.readdirSync(path.join(c.ROOT, '.kiro', 'hooks')).filter((f) => /^qz-.*\.json$/.test(f));
+  chk('QZ hooks in .kiro/hooks', qzHooks.length >= 4, qzHooks.join(', '));
+  const awsOn = fs.readdirSync(path.join(c.ROOT, '.kiro', 'hooks')).filter((f) => /^aidlc-.*\.json$/.test(f)).filter((f) => (c.readJson(path.join('.kiro', 'hooks', f), { hooks: [] }).hooks || []).some((h) => h.enabled !== false));
+  chk('demo hook mode', awsOn.length === 0, awsOn.length ? `${awsOn.length} AWS ritual hook(s) on: run node demo/hooks.js quiet, then restart Kiro` : 'AWS ritual hooks off; QZ guard, audit, human turn and subagent hooks on', 'warn');
+  const v = audit.verify();
+  chk('audit chain intact', v.ok, v.detail);
+  const integ = integrity.check();
+  chk('framework integrity', integ.ok, integ.detail);
+  const t = testing.nodeTests(false);
+  chk('app unit + API tests', t.ok, `${t.pass}/${t.total}`);
+  const pw = c.run(`node "${path.join(c.ROOT, 'node_modules', '@playwright', 'test', 'cli.js')}" --version`);
+  chk('Playwright runner', pw.ok, pw.ok ? `${pw.out} (end-to-end tests use ${process.platform === 'win32' ? 'Microsoft Edge' : 'Chromium'})` : 'missing node_modules/@playwright/test');
+  const ti = tracker.info();
+  try {
+    const a5 = await tracker.get('AID-5'); const a6 = await tracker.get('AID-6');
+    chk(`Jira (${ti.mode})`, !!a5 && !!a6, `AID-5 ${a5 ? a5.status : 'missing'}, AID-6 ${a6 ? a6.status : 'missing'}`);
+    chk('AID-5 ready for a live run', running || (a5 && /to do/i.test(a5.status)), a5 ? a5.status : 'missing');
+  } catch (e) { chk(`Jira (${ti.mode})`, false, e.message); }
+  const gh = await scm.doctor();
+  const ghFail = gh.rows.filter((r) => r.status === 'FAIL');
+  chk('GitHub', !ghFail.length, ghFail.length ? ghFail.map((r) => `${r.name}: ${r.detail}`).join('; ') : (gh.rows.find((r) => r.name === 'repository') || {}).detail || 'ok');
+  chk('active run', true, running ? `${run.runId} (${report.statusLine(run)})` : 'none');
+  say(c.table(rows, ['', 'Check', 'Detail']));
+  const fails = rows.filter((r) => r[0] === 'FAIL').length;
+  say(fails ? `\n${fails} check(s) failed. Fix them before a recording.` : '\nReady.');
 }
 
-// ---------- Kiro hook entry points (command actions, no credits) ----------
-function hook() {
-  const kind = args[1];
-  const s = c.readJson(c.STATE);
-  if (kind === 'session') {
-    if (!s) return say('QualiZeal harness: no active run. Start one with: node harness/run.js start <work-item.md> --app apps/<name>');
-    say(`QualiZeal harness: active run ${s.runId} (trace ${s.traceId}). Handoffs go to observability/${s.runId}/handoffs, outputs to results/${s.runId}/. Model stages end with "node harness/run.js done <stage> ...". Approvals are human-only.`);
-    return;
-  }
-  if (!s) return;
-  let payload = {};
-  try { payload = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { /* no payload */ }
-  if (kind === 'tool') {
-    const input = payload.tool_input || {};
-    c.trace(s.runId, 'tool.used', { tool: payload.tool_name || 'unknown', target: String(input.path || input.file_path || input.command || '').slice(0, 160) });
-  }
-  if (kind === 'prompt') {
-    const prompt = String(process.env.USER_PROMPT || payload.prompt || payload.user_prompt || '');
-    c.trace(s.runId, 'prompt.submitted', { chars: prompt.length });
-    // Only a person can type into the chat box, so an "APPROVE G1" prompt is a human decision.
-    // The hook records it; the agent only sees the outcome in its context.
-    const mm = prompt.match(/^\s*merge\s+(MR-\d+)\b/i);
-    if (mm) {
-      const r = c.run(`node harness/run.js merge ${mm[1].toUpperCase()} --by "${c.whoAmI().replace(/"/g, '')}"`, { quiet: true });
-      say(r.ok ? `HUMAN MERGE RECORDED: ${r.out.trim()}` : `MERGE REFUSED: ${r.out.trim()} Tell the person why; do not try to merge it yourself.`);
-    }
-    const m = prompt.match(/^\s*approve\s+(G\d)\b/i);
-    if (m) {
-      const r = c.run(`node harness/run.js gate approve ${m[1].toUpperCase()} --by "${c.whoAmI().replace(/"/g, '')}"`, { quiet: true });
-      say(r.ok ? `HUMAN APPROVAL RECORDED: ${r.out.trim()} Continue with the next stage.` : `APPROVAL REFUSED: ${r.out.trim()} Tell the person why; do not try to approve it yourself.`);
-    }
-  }
-  if (kind === 'stop') c.trace(s.runId, 'agent.turn.ended', {});
+function tour() {
+  say(c.readText('harness/tour.txt'));
 }
 
-const cmd = args[0];
-try {
-  ({ start, status, next, stage, done, gate, merge: mergeCmd, console: consoleCmd, jira: jiraCmd, serve, preflight, credits: () => { const a = flag('--actual'); if (a) { const s = c.activeRun(); const f = path.join(c.runDir(s.runId), 'credits.json'); const l = c.readJson(f, {}); l.actualFromKiroStatusBar = Number(a); c.writeJson(f, l); } credits(); }, report, knowledge, hook }[cmd] || (() => fail('Usage: start | status | next | stage <id> | done <id> | gate approve <G> | serve | preflight | credits | report | knowledge | hook')))();
-} catch (e) { fail(e.message); }
+function help() {
+  say([
+    'QualiZeal harness: AWS AI-DLC Inception and Construction, governed.',
+    '',
+    'Run a story:   start <KEY> · next · done <stage> · status · plan [KEY] · timeline · tokens [--md] · credits <stage> <n>',
+    'Questions:     ask <file> (agents) · question · answers',
+    'Governance:    guard <name|"command"> · audit · integrity [write] · models [apply|set] · plugins',
+    'Integrations:  jira check|seed · github doctor|status|close',
+    'Setup:         preflight · tour',
+    'People only:   gate approve|reject G1|G2 · answer <text> (in Kiro a person types APPROVE G1 or the answer in the chat)',
+  ].join('\n'));
+}
+
+const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
+
+(async () => {
+  const fn = COMMANDS[args[0] || 'help'];
+  if (!fn) { say(`Unknown command "${args[0]}".\n`); help(); process.exitCode = 1; return; }
+  try { await fn(); } catch (e) {
+    if (e instanceof c.HarnessError) { say(`STOP: ${e.message}`); process.exitCode = 1; } else { say(`ERROR: ${e.stack || e}`); process.exitCode = 2; }
+  }
+})();

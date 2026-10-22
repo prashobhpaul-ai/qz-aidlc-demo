@@ -1,148 +1,89 @@
-#!/usr/bin/env node
 'use strict';
 
-/*
- * Safety net for a LIVE demo of WI-202. If a model stage stalls, wanders or runs out of credits, the presenter
- * applies the prepared WI-202 change for that stage and the governed flow carries on unchanged: the scripts still
- * check it, the harness still opens the merge request, a person still approves and merges.
- *
- *   node demo/fallback.js requirements | build | test-finish
- *
- * Every use is recorded in the stage's handoff as "prepared change (fallback)", so the evidence stays honest.
- */
+// Prepared fallbacks for AID-5's agent stages, for when a live agent overruns its time box on a call:
+//   node demo/fallback.js requirements | build | test-finish | review
+// It applies the prepared output for the stage that is with an agent right now, marks the stage as a fallback in the
+// hand-off ledger and the token report (honestly: no model tokens), and records it as done. For requirements, the
+// first call puts the prepared clarifying questions to the person (as the analyst would), the second writes the
+// requirements after they answered. The prepared outputs assume answer (a) to each question.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-
-const ROOT = path.resolve(__dirname, '..');
-const APP = path.join(ROOT, 'apps', 'qz-assistant');
-const state = JSON.parse(fs.readFileSync(path.join(ROOT, 'observability', 'active-run.json'), 'utf8'));
-const demoKey = state.issue && require('../harness/lib/tracker').cloud.demoKeyFor(state.issue);
-if (!/^WI-202-/.test(state.runId) && demoKey !== 'WI-202') { console.error(`The fallback is for the WI-202 live run; the active run is ${state.runId}.`); process.exit(1); }
-const NOTE = '(prepared change applied as a fallback, not written by the agent in this run)';
-const done = (stage, summary, outputs) => {
-  const r = spawnSync(process.execPath, ['harness/run.js', 'done', stage, `${summary} ${NOTE}`, '--turns', '0', '--outputs', outputs.join(',')], { cwd: ROOT, encoding: 'utf8' });
-  process.stdout.write(r.stdout || r.stderr);
-};
-const edit = (rel, from, to) => {
-  const p = path.join(APP, rel);
-  const s = fs.readFileSync(p, 'utf8');
-  if (s.includes(to)) return;
-  if (!s.includes(from)) throw new Error(`${rel}: anchor not found`);
-  fs.writeFileSync(p, s.replace(from, to));
-};
-const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(APP, rel)), { recursive: true }); fs.writeFileSync(path.join(APP, rel), text); };
+const c = require('../harness/lib/common');
+const clarify = require('../harness/lib/clarify');
+const audit = require('../harness/lib/audit');
 
 const stage = process.argv[2];
+const HERE = path.join(__dirname, 'fallback');
+const say = (s) => console.log(s);
 
-if (stage === 'requirements') {
-  const out = path.join(ROOT, 'results', state.runId, 'requirements.md');
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, `# Requirements — WI-202 Clear the conversation
-
-## Story
-As an employee using the assistant on a shared screen, I want a Clear button that empties the conversation, so that the next person starts fresh.
-
-## Acceptance criteria
-- AC1: Given a conversation with at least one question and answer, When I press Clear, Then all messages are removed and the welcome message is shown again.
-- AC2: Given the assistant is speaking, When I press Clear, Then speech stops immediately.
-- AC3: Given the page, When the conversation is cleared, Then the transcript endpoint still returns the earlier turns.
-
-## Notes
-- UI only: a "Clear conversation" button next to "Stop talking" in public/index.html, handler in public/app.js.
-- No server change; GET /api/transcript is unchanged (clearing the screen does not delete the record).
-- Clarifications: none.
-`);
-  done('requirements', '1 story, 3 criteria, 0 clarifications', [`results/${state.runId}/requirements.md`]);
-} else if (stage === 'build') {
-  edit('public/index.html', '<button type="button" id="stop" class="small">Stop talking</button>', '<button type="button" id="stop" class="small">Stop talking</button>\n        <button type="button" id="clear" class="small">Clear conversation</button>');
-  edit('public/app.js', "$('#stop').addEventListener('click', () => { if (synth) synth.cancel(); setStatus(''); });", `$('#stop').addEventListener('click', () => { if (synth) synth.cancel(); setStatus(''); });
-
-// WI-202: Clear empties the screen (the server transcript is kept), stops speech and shows the welcome again.
-const welcome = messages.firstElementChild.cloneNode(true);
-$('#clear').addEventListener('click', () => {
-  if (synth) synth.cancel();
-  messages.replaceChildren(welcome.cloneNode(true));
-  setStatus('Conversation cleared');
-  input.focus();
-});`);
-  write('test/clear.test.js', `'use strict';
-
-// WI-202: Clear the conversation.
-const { test, describe, before, after } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { startTestServer } = require('./helpers');
-
-const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-
-describe('clear conversation', () => {
-  let api;
-  before(async () => { api = await startTestServer(); });
-  after(async () => { await api.close(); });
-
-  test('AC1 Clear button removes messages and restores the welcome message', () => {
-    assert.match(html, /id="clear"[^>]*>Clear conversation</);
-    assert.match(js, /messages\\.replaceChildren\\(welcome\\.cloneNode\\(true\\)\\)/);
-  });
-
-  test('AC2 Clear stops speech immediately', () => {
-    const handler = js.slice(js.indexOf("$('#clear')"));
-    assert.match(handler, /synth\\.cancel\\(\\)/);
-  });
-
-  test('AC3 transcript endpoint keeps earlier turns after a clear', async () => {
-    await api.call('POST', '/api/chat', { question: 'What is the harness?' });
-    const r = await api.call('GET', '/api/transcript');
-    assert.equal(r.status, 200);
-    assert.ok(r.body.data.length >= 1);
-  });
-});
-`);
-  done('build', 'Clear conversation button and handler, 3 unit tests', ['apps/qz-assistant/public/index.html', 'apps/qz-assistant/public/app.js', 'apps/qz-assistant/test/clear.test.js']);
-} else if (stage === 'test-finish') {
-  edit('e2e/pages/assistantPage.ts', '  readonly stopButton: Locator;\n', '  readonly stopButton: Locator;\n  readonly clearButton: Locator;\n');
-  edit('e2e/pages/assistantPage.ts', "    this.stopButton = page.getByRole('button', { name: 'Stop talking' });\n", "    this.stopButton = page.getByRole('button', { name: 'Stop talking' });\n    this.clearButton = page.getByRole('button', { name: 'Clear conversation' });\n");
-  write('e2e/tests/ui/clear.ui.spec.ts', `import { test, expect } from '../../fixtures/appFixtures';
-import { KNOWN_QUESTIONS } from '../../constants/questions';
-
-test.describe('WI-202 | Assistant - clear the conversation', () => {
-  test('WI-202 | Assistant - AC1 Clear removes the conversation and shows the welcome again @uiSmoke', async ({ assistantPage }) => {
-    await assistantPage.ask(KNOWN_QUESTIONS.tiers);
-    await expect(assistantPage.lastBotBubble()).toContainText('Tier 0 is read only');
-    await assistantPage.clearButton.click();
-    await expect(assistantPage.messages).toHaveCount(1);
-    await expect(assistantPage.lastBotBubble()).toContainText('Hello. Ask me about AI-DLC');
-  });
-
-  test('WI-202 | Assistant - AC2 Clear stops speech @uiRegression', async ({ assistantPage }) => {
-    await assistantPage.ask(KNOWN_QUESTIONS.credits);
-    await expect.poll(() => assistantPage.spoken()).toHaveLength(1);
-    await assistantPage.clearButton.click();
-    await expect(assistantPage.status).toHaveText('Conversation cleared');
-  });
-});
-`);
-  write('e2e/tests/api/clear.api.spec.ts', `import { test, expect } from '@playwright/test';
-import { ChatService } from '../../services/chatService';
-import { KNOWN_QUESTIONS } from '../../constants/questions';
-
-test.describe('WI-202 | Assistant - transcript survives a clear', () => {
-  test('WI-202 | Assistant - AC3 transcript still returns earlier turns @regression', async ({ request }) => {
-    const chat = new ChatService(request);
-    await chat.ask(KNOWN_QUESTIONS.harness);
-    const res = await chat.transcript();
-    expect(res.status()).toBe(200);
-    const { data } = await res.json();
-    expect(data.length).toBeGreaterThan(0);
-  });
-});
-`);
-  done('test-finish', '3 end-to-end tests completed (2 UI, 1 API), page object extended', ['apps/qz-assistant/e2e/tests/ui/clear.ui.spec.ts', 'apps/qz-assistant/e2e/tests/api/clear.api.spec.ts', 'apps/qz-assistant/e2e/pages/assistantPage.ts']);
-} else {
-  console.error('Usage: node demo/fallback.js requirements | build | test-finish');
-  process.exit(1);
+function copyTree(from, to) {
+  for (const n of fs.readdirSync(from)) {
+    const s = path.join(from, n);
+    const d = path.join(to, n);
+    if (fs.statSync(s).isDirectory()) { c.ensureDir(d); copyTree(s, d); } else { c.ensureDir(path.dirname(d)); fs.copyFileSync(s, d); }
+  }
 }
+
+function finish(run) {
+  run.activeStage.fallback = true;
+  c.saveRun(run);
+  c.event(run.runId, 'stage.fallback', { stage, agent: run.activeStage.agent });
+  audit.append('stage.fallback', { run: run.runId, stage, by: c.whoAmI() });
+  const r = spawnSync(process.execPath, [path.join(c.ROOT, 'harness', 'run.js'), 'done', stage], { cwd: c.ROOT, encoding: 'utf8', windowsHide: true });
+  say(`Prepared ${stage} applied (recorded as a fallback, not as the agent's work).`);
+  process.stdout.write(r.stdout);
+}
+
+(() => {
+  const run = c.activeRun();
+  if (!run || run.key !== 'AID-5') { say('The prepared fallbacks are for an active AID-5 run.'); process.exit(1); }
+  if (!run.activeStage || run.activeStage.id !== stage) { say(`${stage} is not with an agent right now${run.activeStage ? ` (${run.activeStage.id} is)` : ''}. Run node harness/run.js next first.`); process.exit(1); }
+  const R = path.join(c.RESULTS, run.runId);
+
+  if (stage === 'requirements') {
+    const items = clarify.load(run.runId).items.filter((q) => q.stage === 'requirements');
+    if (!items.length) {
+      const list = JSON.parse(fs.readFileSync(path.join(HERE, 'requirements', 'questions.json'), 'utf8'));
+      const r = clarify.enqueue(run.runId, 'requirements', `${run.activeStage.agent} (prepared)`, list);
+      c.event(run.runId, 'questions.asked', { stage, agent: `${run.activeStage.agent} (prepared)`, count: r.added });
+      say(`QUESTIONS PENDING (prepared questions for ${run.key}). Show the person this question exactly as written and wait:\n`);
+      say(clarify.render(r.current, r.total));
+      return;
+    }
+    if (items.some((q) => q.status !== 'answered')) { say('The person has not answered every question yet:\n'); const q = clarify.open(run.runId); if (q) say(clarify.render(q, clarify.asked(run.runId))); return; }
+    c.ensureDir(R);
+    fs.copyFileSync(path.join(HERE, 'requirements', 'requirements.md'), path.join(R, 'requirements.md'));
+    return finish(run);
+  }
+  if (stage === 'build') {
+    copyTree(path.join(HERE, 'build'), c.ROOT);
+    return finish(run);
+  }
+  if (stage === 'test-finish') {
+    const steps = JSON.parse(fs.readFileSync(path.join(HERE, 'test-finish', 'steps.json'), 'utf8'));
+    for (const spec of run.generatedSpecs || []) {
+      const src = c.readText(spec);
+      const out = src.replace(/(\n  test\(("(?:[^"\\\n]|\\.)*?\((AC\d+)\)(?:[^"\\\n]|\\.)*"), async \(\{ page \}\) => \{\n)([\s\S]*?)(\n  \}\);)/g, (m, head, title, ac, body, tail) => {
+        const s = steps[ac];
+        return s ? `${head}${s.map((l) => `    ${l}`).join('\n')}${tail}` : m;
+      });
+      c.writeText(spec, out);
+    }
+    const po = path.join(c.ROOT, 'apps', 'qz-assistant', 'tests', 'e2e', 'pages', 'assistant.page.js');
+    let p = c.readText(po);
+    if (!/clearButton\(\)/.test(p)) {
+      p = p.replace("  speechLog() { return this.page.evaluate(() => window.__speech || []); }\n", "  speechLog() { return this.page.evaluate(() => window.__speech || []); }\n\n  clearButton() { return this.page.locator('#clear'); }\n\n  async clear() {\n    await this.clearButton().click();\n    await expect(this.messages).toHaveCount(1);\n  }\n");
+      c.writeText(po, p);
+    }
+    return finish(run);
+  }
+  if (stage === 'review') {
+    c.ensureDir(R);
+    for (const f of ['review-notes.md', 'pr-description.md', 'pr-comment.md']) fs.copyFileSync(path.join(HERE, 'review', f), path.join(R, f));
+    return finish(run);
+  }
+  say('Usage: node demo/fallback.js requirements | build | test-finish | review');
+  process.exit(1);
+})();

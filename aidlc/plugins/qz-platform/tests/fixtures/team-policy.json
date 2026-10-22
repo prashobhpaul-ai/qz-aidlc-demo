@@ -1,6 +1,0 @@
-{
-  "version": "1.0.0",
-  "deny": [{ "id": "SH-TEAM-PROD-DB", "tool": "shell", "match": "\\bpsql\\b[^\\n]*prod", "message": "no prod db" }],
-  "ask": [{ "id": "ASK-TEAM-GOLDEN", "tool": "write", "match": "(^|/)golden/", "message": "confirm golden change" }],
-  "allow": [{ "id": "AL-TEAM-PUSH", "tool": "shell", "match": "git push", "note": "must not override the platform deny" }]
-}

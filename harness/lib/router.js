@@ -1,55 +1,65 @@
 'use strict';
 
-// Deterministic router: work item -> complexity points -> tier -> model per stage -> run plan.
-// No model is involved in deciding which model to use.
+// The router: a script, not a model, sizes the story and picks the agent and model for each stage.
+// Same story, same tier, same route, every time, and the reasons are printed.
 
-const fs = require('node:fs');
-const { cfg, models } = require('./common');
+const path = require('node:path');
+const c = require('./common');
+const stages = require('./stages');
 
-function scoreWorkItem(file) {
-  const text = fs.readFileSync(file, 'utf8');
-  const lines = text.split(/\r?\n/);
-  const signals = [];
-  let points = 0;
-  for (const s of models.complexity.signals) {
-    const re = new RegExp(s.pattern, 'gim');
-    const matches = s.pattern.startsWith('^') ? lines.filter((l) => new RegExp(s.pattern, 'i').test(l)).length : (text.match(re) || []).length;
-    const pts = Math.min(matches * s.perMatch, s.max);
-    if (matches) signals.push({ id: s.id, matches, points: pts, why: s.why });
-    points += pts;
-  }
-  const band = models.complexity.bands.find((b) => points <= b.maxPoints);
-  return { points: Math.round(points * 10) / 10, tier: band.tier, scope: band.scope, signals };
-}
+const RISK = {
+  security: ['auth', 'login', 'password', 'token', 'permission', 'role', 'encrypt', 'security', 'pii', 'personal data', 'gdpr', 'hipaa', 'gxp'],
+  data: ['database', 'schema', 'migration', 'persist', 'store data', 'table', 'retention'],
+  performance: ['performance', 'latency', 'throughput', 'load', 'scale'],
+  integration: ['integration', 'third-party', 'external api', 'webhook', 'sso'],
+};
 
-function plan(file, workItem) {
-  const score = scoreWorkItem(file);
-  const stages = cfg.stages.map((st) => {
-    if (st.mode !== 'model') return { id: st.id, phase: st.phase, mode: 'command', run: st.run, produces: st.produces, gate: st.gate };
-    const tier = st.tierPolicy[score.tier];
-    if (tier === 'skip') return { id: st.id, phase: st.phase, mode: 'skipped', reason: `not needed at tier ${score.tier}`, produces: st.produces, gate: st.gate };
-    const m = models.tiers[tier];
-    return {
-      id: st.id, phase: st.phase, mode: 'model', role: st.role, tier, model: m.kiroModel, agent: `qz-${st.role}`,
-      estimatedTurns: models.turnsPerStage[st.id] || 1, creditWeight: m.creditWeight, produces: st.produces, gate: st.gate,
-    };
-  });
-  const modelStages = stages.filter((s) => s.mode === 'model');
-  const estimate = modelStages.reduce((sum, s) => sum + s.estimatedTurns * s.creditWeight, 0);
-  // What the same item would cost if every stage went to a large model with no deterministic path.
-  const allModelEstimate = cfg.stages.length * (models.turnsPerStage.build || 4) * models.tiers.L.creditWeight;
+function routing() { return c.config('model-routing.json'); }
+
+function score(wi) {
+  const text = `${wi.summary} ${wi.story} ${wi.criteria.map((a) => a.text).join(' ')} ${wi.notes}`.toLowerCase();
+  const codeMap = c.readJson(path.join(c.ROOT, 'knowledge', 'code-map.json'), { modules: [] });
+  const areas = codeMap.modules.filter((m) => m.keywords.some((k) => text.includes(k))).map((m) => m.id);
+  const acPts = wi.criteria.length <= 3 ? 1 : wi.criteria.length <= 6 ? 2 : 3;
+  const areaPts = Math.min(3, Math.max(1, areas.length));
+  const risks = Object.entries(RISK).filter(([, words]) => words.some((w) => text.includes(w))).map(([k]) => k);
+  const riskPts = Math.min(6, risks.length * 2);
+  const total = acPts + areaPts + riskPts;
+  const cfg = routing();
+  const tier = total <= cfg.tiers.S.maxScore ? 'S' : total <= cfg.tiers.M.maxScore ? 'M' : 'L';
   return {
-    workItem, complexity: score, scope: score.scope,
-    stages,
-    summary: {
-      commandStages: stages.filter((s) => s.mode === 'command').length,
-      modelStages: modelStages.length,
-      skipped: stages.filter((s) => s.mode === 'skipped').length,
-      estimatedCredits: Math.round(estimate * 10) / 10,
-      allModelPathEstimate: Math.round(allModelEstimate),
-      note: 'Estimates use models.json weights and expected turns. Measured turns from the trace replace them as stages run; read actual credits from the Kiro status bar.',
-    },
+    tier, total, areas, risks,
+    flags: { nfr: risks.includes('security') || risks.includes('performance') || risks.includes('data') },
+    reasons: [
+      `${wi.criteria.length} acceptance criteria: ${acPts} pt`,
+      `${areas.length || 1} code area(s) touched (${areas.join(', ') || 'one'}): ${areaPts} pt`,
+      `risk flags: ${risks.length ? risks.join(', ') : 'none'}: ${riskPts} pt`,
+    ],
   };
 }
 
-module.exports = { scoreWorkItem, plan };
+function modelOf(agent) {
+  const cfg = routing();
+  const size = cfg.agents[agent] || 'medium';
+  return { size, ...cfg.sizes[size] };
+}
+
+function agentFor(role, tier) {
+  const r = routing().routing[role] || {};
+  return r[tier] || r.M || r.S || null;
+}
+
+function plan(wi) {
+  const s = score(wi);
+  const ids = stages.planFor(s.tier);
+  const route = ids.map((id) => {
+    const st = stages.byId(id);
+    if (st.mode !== 'model') return { id, mode: st.mode, phase: st.phase, title: st.title };
+    const agent = agentFor(st.role, s.tier);
+    return { id, mode: 'model', phase: st.phase, title: st.title, role: st.role, agent, model: modelOf(agent) };
+  });
+  const skipped = stages.STAGES.filter((st) => !ids.includes(st.id)).map((st) => ({ id: st.id, why: `needs tier ${st.minTier} or above` }));
+  return { ...s, stages: route, skipped, aws: stages.awsPlan(s.tier, s.flags) };
+}
+
+module.exports = { score, plan, agentFor, modelOf, routing };

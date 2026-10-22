@@ -1,0 +1,28 @@
+{
+  "$comment": "Prepared end-to-end steps for AID-5, by acceptance criterion. demo/fallback.js puts them into the generated spec in place of the QZ-TODO steps, keeping the generated titles (which carry the TC and AC ids).",
+  "AC1": [
+    "const app = new AssistantPage(page);",
+    "await app.open();",
+    "await app.ask('What are the tool tiers?');",
+    "await app.clear();",
+    "expect(await app.messageCount()).toBe(1);",
+    "await expect(app.welcomeMessage()).toBeVisible();"
+  ],
+  "AC2": [
+    "const app = new AssistantPage(page);",
+    "await app.useFakeSpeech();",
+    "await app.open();",
+    "await app.readAnswersAloud(true);",
+    "await app.askSuggestion('Who approves a gate?');",
+    "await app.clear();",
+    "const log = await app.speechLog();",
+    "expect(log[log.length - 1].call).toBe('cancel');"
+  ],
+  "AC3": [
+    "const app = new AssistantPage(page);",
+    "await app.open();",
+    "await expect(app.clearButton()).toBeDisabled();",
+    "await app.ask('Who approves a gate?');",
+    "await expect(app.clearButton()).toBeEnabled();"
+  ]
+}

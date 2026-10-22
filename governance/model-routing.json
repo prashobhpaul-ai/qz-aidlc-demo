@@ -1,0 +1,35 @@
+{
+  "$comment": "Which agent and model runs each stage, by story tier. The router reads this file; `node harness/run.js models apply` writes the model ids into the agents' .kiro/agents/qz-*.md files. Use model ids your Kiro offers (Kiro model picker).",
+  "sizes": {
+    "small": { "model": "claude-haiku-4.5", "label": "Claude Haiku 4.5", "priceIn": 1, "priceOut": 5 },
+    "medium": { "model": "claude-sonnet-4.6", "label": "Claude Sonnet 4.6", "priceIn": 3, "priceOut": 15 },
+    "large": { "model": "claude-opus-4.8", "label": "Claude Opus 4.8", "priceIn": 5, "priceOut": 25 }
+  },
+  "priceSource": "Relative price index: public API list prices in USD per million input / output tokens, used only to compare routes. Kiro bills in credits; record the credits Kiro shows with `node harness/run.js credits <stage> <n>`.",
+  "agents": {
+    "qz-analyst": "small",
+    "qz-architect": "large",
+    "qz-developer": "medium",
+    "qz-developer-pro": "large",
+    "qz-automation": "small",
+    "qz-reviewer": "small"
+  },
+  "routing": {
+    "analyst": { "S": "qz-analyst", "M": "qz-analyst", "L": "qz-architect" },
+    "architect": { "M": "qz-architect", "L": "qz-architect" },
+    "developer": { "S": "qz-developer", "M": "qz-developer", "L": "qz-developer-pro" },
+    "automation": { "S": "qz-automation", "M": "qz-automation", "L": "qz-developer" },
+    "reviewer": { "S": "qz-reviewer", "M": "qz-reviewer", "L": "qz-architect" }
+  },
+  "tiers": {
+    "S": { "maxScore": 4, "meaning": "Small change in one area. Smallest models, optional design stages skipped." },
+    "M": { "maxScore": 9, "meaning": "Several areas or new business rules. Functional design runs." },
+    "L": { "maxScore": 999, "meaning": "Cross-cutting, risky or regulated. Largest models, every design stage." }
+  },
+  "baseline": {
+    "size": "large",
+    "meaning": "The same run if every stage, including the scripted ones and the AWS stages the plan skipped, ran on the largest model with the whole repository as context."
+  },
+  "retryBudget": 2,
+  "charsPerToken": 3.8
+}

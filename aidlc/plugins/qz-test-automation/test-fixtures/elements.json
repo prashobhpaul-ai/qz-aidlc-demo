@@ -1,4 +1,0 @@
-[
-  { "name": "Quote total", "role": "status", "testId": "quote-total", "locator": "this.page.getByTestId('quote-total')", "verified": true },
-  { "name": "Get Price", "role": "button", "locator": "this.page.getByRole('button', { name: 'Get Price' })", "verified": true }
-]

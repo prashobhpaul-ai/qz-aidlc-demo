@@ -1,77 +1,71 @@
-#!/usr/bin/env node
 'use strict';
 
-/*
- * Puts the demo back to its starting point after a live increment (run from the chat: "Reset the demo").
- *
- *  - stops the app and the console if they are running
- *  - git: back to the base branch, main moved back to where it was before the live run,
- *    the feature branch and release tag of the live run deleted, apps/qz-assistant restored
- *  - Jira (local): WI-202 and WI-999 back to To Do with no comments; their merge requests removed
- *  - removes WI-202 / WI-999 runs from observability/ and results/ and makes the WI-201 run active again
- *
- * A person's tool for resetting a demo; agents never run destructive git directly (the guard blocks it).
- */
+// Puts the demo back to its starting point. A person runs it (the guard refuses it to agents):
+//   - not merged: closes the run's pull request, deletes its branch on GitHub, moves local main back to where the run started
+//   - merged: adds one commit on main that puts the files back to where the run started ("Undo AID-5 demo run"), signed by
+//     the person, and publishes it (fast-forward, never forced). History stays honest: the merge and its undo are both there.
+//   - takes back exactly the comments and links the harness added in Jira, and moves AID-5 back to To Do
+//   - archives the run's records under observability/archive/ (the audit chain is kept: it is the record)
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-
-const ROOT = path.resolve(__dirname, '..');
-const tracker = require('../harness/lib/tracker');
+const c = require('../harness/lib/common');
 const scm = require('../harness/lib/scm');
-const git = (args) => scm.git(args);
-const LIVE_DEMO = ['WI-202', 'WI-999'];
-const cloudMap = tracker.cloud.loadState().map;
-const LIVE_KEYS = [...LIVE_DEMO, ...LIVE_DEMO.map((k) => cloudMap[k]).filter(Boolean)];
-const LIVE = new RegExp(`^(${LIVE_KEYS.map((k) => k.replace(/-/g, '\\-')).join('|')})-\\d{8,}`);
+const tracker = require('../harness/lib/tracker');
+const audit = require('../harness/lib/audit');
 
-// 0. stop the app and the console (they would keep serving the old build)
-spawnSync(process.execPath, ['harness/run.js', 'serve', '--stop'], { cwd: ROOT, stdio: 'inherit' });
-
-// 1. git: undo the live runs (oldest base first, so main goes back to before the first live run)
-const db = scm.load();
-const runs = fs.existsSync(path.join(ROOT, 'observability')) ? fs.readdirSync(path.join(ROOT, 'observability')).filter((n) => LIVE.test(n)).sort() : [];
-const scmStates = runs.map((r) => (JSON.parse(fs.existsSync(path.join(ROOT, 'observability', r, 'run.json')) ? fs.readFileSync(path.join(ROOT, 'observability', r, 'run.json'), 'utf8') : '{}').scm)).filter(Boolean);
-if (scmStates.length) {
-  const first = scmStates[0];
-  if (scm.currentBranch() !== first.base) {
-    git(['checkout', '--', 'apps/qz-assistant']);
-    const co = git(['checkout', first.base]);
-    console.log(co.ok ? `on ${first.base}` : `could not switch to ${first.base}: ${co.err}`);
+(async () => {
+  const lines = [];
+  const run = c.activeRun();
+  let merged = false;
+  if (run) {
+    const cfg = scm.gh();
+    if (cfg && run.pr) {
+      try {
+        const pr = await scm.pr(cfg, run.pr.number);
+        merged = pr.merged;
+        if (merged) lines.push(`PR #${pr.number} was merged on GitHub by ${pr.mergedBy}; its change will be undone on main.`);
+        else { await scm.close(cfg, run.pr.number, run.branch); lines.push(`PR #${run.pr.number} closed and ${run.branch} deleted on GitHub.`); }
+      } catch (e) { lines.push(`GitHub: ${e.message}`); }
+    } else if (cfg && run.branch) {
+      try { await scm.close(cfg, 0, run.branch).catch(() => {}); } catch { /* no PR yet */ }
+    }
+    scm.git(['checkout', '-f', 'main']);
+    if (!merged && run.baseSha) { scm.git(['reset', '--hard', run.baseSha]); lines.push(`Local main back at ${run.baseSha.slice(0, 7)}.`); }
+    if (run.branch) { scm.git(['branch', '-D', run.branch]); lines.push(`Deleted local branch ${run.branch}.`); }
+    scm.git(['clean', '-fdq', '--', 'apps/qz-assistant']);
+    const arch = c.ensureDir(path.join(c.OBS, 'archive'));
+    try { fs.renameSync(c.runDir(run.runId), path.join(arch, run.runId)); } catch { /* already moved */ }
+    // A merged run's results were committed with it and are on main now; only an unmerged run's results are removed.
+    if (!merged) { try { fs.rmSync(path.join(c.RESULTS, run.runId), { recursive: true, force: true }); } catch { /* none */ } }
+    lines.push(`Run ${run.runId} archived to observability/archive/.`);
+  } else {
+    scm.git(['checkout', '-f', 'main']);
   }
-  const head = git(['rev-parse', 'HEAD']).out;
-  if (head !== first.baseSha) { const r = git(['reset', '--mixed', '-q', first.baseSha]); console.log(r.ok ? `${first.base} moved back to ${first.baseSha.slice(0, 7)} (before the live run)` : `reset failed: ${r.err}`); }
-  for (const st of scmStates) { const d = git(['branch', '-D', st.branch]); if (d.ok) console.log(`deleted branch ${st.branch}`); }
-}
-for (const m of db.mergeRequests.filter((x) => x.release && LIVE_KEYS.includes(x.issue) && !x.replayed)) { if (git(['tag', '-d', m.release.version]).ok) console.log(`deleted tag ${m.release.version}`); }
-
-const restore = git(['checkout', 'HEAD', '--', 'apps/qz-assistant']);
-const clean = git(['clean', '-fdq', '--', 'apps/qz-assistant/src', 'apps/qz-assistant/public', 'apps/qz-assistant/test', 'apps/qz-assistant/e2e']);
-console.log(restore.ok && clean.ok ? 'apps/qz-assistant restored to the last commit' : `git restore failed: ${restore.err || clean.err}`);
-
-// 2. Jira (local) and merge requests
-for (const key of LIVE_DEMO) { tracker.reset(key); if (cloudMap[key]) { fs.rmSync(path.join(ROOT, 'work-items', `${cloudMap[key]}.md`), { force: true }); } }
-db.mergeRequests = db.mergeRequests.filter((m) => !LIVE_KEYS.includes(m.issue));
-db.releases = db.releases.filter((r) => !LIVE_KEYS.includes(r.issue));
-fs.writeFileSync(scm.FILE, JSON.stringify(db, null, 2) + '\n');
-console.log(`Jira ${LIVE_DEMO.map((k) => cloudMap[k] || k).join(' and ')} back to To Do (${tracker.mode()}); their merge requests removed`);
-
-// 3. observability / results
-for (const base of ['observability', 'results']) {
-  const dir = path.join(ROOT, base);
-  if (!fs.existsSync(dir)) continue;
-  for (const name of fs.readdirSync(dir)) {
-    if (LIVE.test(name)) { fs.rmSync(path.join(dir, name), { recursive: true, force: true }); console.log(`removed ${base}/${name}`); }
+  // Bring local main up to GitHub's main; after a merged run, undo the run's change with one new commit and publish it.
+  const gh = scm.gh();
+  if (gh) {
+    try {
+      const head = scm.syncMain(gh, 'main');
+      lines.push(`Local main matches GitHub main (${head.slice(0, 7)}).`);
+      if (merged && run.baseSha && !scm.git(['diff', '--quiet', run.baseSha, 'HEAD']).ok) {
+        scm.git(['read-tree', '-u', '--reset', run.baseSha]);
+        const cm = scm.git(['commit', '-q', '-m', `Undo ${run.key} demo run (reset by ${c.whoAmI()})`, '-m', `Puts main back to ${run.baseSha.slice(0, 7)}, where run ${run.runId} started, so the story can be shown again.`]);
+        if (!cm.ok) throw new Error(`undo commit failed: ${cm.err}`);
+        lines.push(await scm.publishMain(gh));
+        lines.push(`${run.key}'s change undone on main with one new commit; the merge stays in the history.`);
+      }
+    } catch (e) { lines.push(`GitHub main: ${e.message}`); }
   }
-}
-
-const ref = fs.existsSync(path.join(ROOT, 'observability')) && fs.readdirSync(path.join(ROOT, 'observability')).filter((n) => n.startsWith('WI-201-')).sort().pop();
-if (ref) {
-  fs.copyFileSync(path.join(ROOT, 'observability', ref, 'run.json'), path.join(ROOT, 'observability', 'active-run.json'));
-  console.log(`active run: ${ref}`);
-} else {
-  console.log('no WI-201 run found; run: node demo/prep.js');
-}
-spawnSync('bun', ['.kiro/tools/qz-platform-integrity.ts', 'write'], { cwd: ROOT, stdio: 'ignore', shell: true });
-console.log('Reset done.');
+  c.setState({ activeRun: null });
+  for (const key of ['AID-5', 'AID-6']) {
+    try {
+      const n = await tracker.undo(key);
+      const t = await tracker.transition(key, 'To Do');
+      lines.push(`Jira ${key}: ${n} harness comment(s)/link(s) removed, ${t.ok ? 'To Do' : t.reason}.`);
+    } catch (e) { lines.push(`Jira ${key}: ${e.message}`); }
+  }
+  audit.append('demo.reset', { run: run ? run.runId : null, by: c.whoAmI() });
+  lines.push('Done. Type PREP DEMO before the next take.');
+  console.log(lines.join('\n'));
+})();

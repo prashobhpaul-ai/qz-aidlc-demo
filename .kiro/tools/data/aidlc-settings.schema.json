@@ -196,6 +196,10 @@
           "type": "integer",
           "minimum": 1
         },
+        "questionRetentionDays": {
+          "type": "integer",
+          "minimum": 1
+        },
         "bypasses": {
           "type": "array",
           "uniqueItems": true,
@@ -215,6 +219,16 @@
               "AIDLC_DISABLE_SUMMARY_CONFIRMATION"
             ]
           }
+        },
+        "statusline": {
+          "enum": [
+            "on",
+            "off",
+            "kept"
+          ]
+        },
+        "statuslineReplaced": {
+          "type": "object"
         }
       }
     }

@@ -1,0 +1,93 @@
+'use strict';
+
+// Human gates. Only a person passes a gate, by typing APPROVE G1 / APPROVE G2 (or REJECT G1 <why>) in the Kiro chat.
+// The UserPromptSubmit hook records it from the person's own message; agents are refused by the guard (QZ-HUMAN-ONLY).
+// Separation of duties: the approver is not the story's requester and not an agent identity.
+// On G2 the harness posts two comments on the pull request: the reviewer agent's note in its own words, and the approval.
+
+const path = require('node:path');
+const c = require('./common');
+const audit = require('./audit');
+const tracker = require('./tracker');
+const scm = require('./scm');
+
+function file(runId) { return path.join(c.runDir(runId), 'gates.json'); }
+function load(runId) { return c.readJson(file(runId), {}); }
+
+function nextStage(run) { return run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id])) || null; }
+
+function refuseReason(run, gate, by) {
+  const ns = nextStage(run);
+  if (!ns || ns.id !== gate) return `${gate} is not the gate this run is waiting at${ns ? ` (next is ${ns.id})` : ''}.`;
+  if (!by) return 'No name for the approver (set git user.name, or QZ_HUMAN).';
+  if (/^(qz-|aidlc-)|harness|\bagent\b|\[bot\]/i.test(by)) return `${by} is an agent identity; only a person approves.`;
+  if (run.requester && by.toLowerCase() === run.requester.toLowerCase()) return `${by} requested this story, so ${by} cannot approve it (separation of duties).`;
+  return null;
+}
+
+async function approve(run, gate, by, via = 'Kiro chat') {
+  const why = refuseReason(run, gate, by);
+  if (why) {
+    audit.append('gate.refused', { run: run.runId, gate, by, reason: why });
+    c.event(run.runId, 'gate.refused', { gate, by, reason: why });
+    return { ok: false, message: `APPROVAL REFUSED for ${gate}: ${why}` };
+  }
+  const g = load(run.runId);
+  g[gate] = { status: 'approved', approvedBy: by, at: c.now(), via };
+  c.writeJson(file(run.runId), g);
+  run.stageStatus[gate] = 'done';
+  delete run.rework; // the person accepted the rework, so later hand-outs no longer carry the old reason
+  c.saveRun(run);
+  audit.append('gate.approved', { run: run.runId, gate, by, via });
+  c.event(run.runId, 'gate.approved', { gate, by, via });
+  c.handoff(run.runId, gate, { mode: 'human', status: 'approved', by, via, summary: `${gate} approved by ${by} in ${via}.` });
+  const notes = [];
+  try { await tracker.comment(run.key, `${gate === 'G1' ? 'Gate 1 (plan approval)' : 'Gate 2 (merge approval)'} approved by ${by} in ${via}. Run ${run.runId}.`); } catch (e) { notes.push(`Jira comment not posted: ${e.message}`); }
+  if (gate === 'G2') notes.push(...(await postApprovalOnPR(run, by)));
+  const lines = [`HUMAN APPROVAL RECORDED: ${gate} approved by ${by} at ${new Date().toLocaleTimeString()}.`];
+  if (gate === 'G1') lines.push('Next: the Construction phase. Run node harness/run.js next (test design, then the build is handed to the developer agent).');
+  if (gate === 'G2') lines.push(`The pull request is approved in Kiro. A person now merges it on GitHub${run.pr ? `: ${run.pr.url}` : ''}. Then run node harness/run.js next (release and close).`);
+  return { ok: true, message: [...lines, ...notes].join('\n') };
+}
+
+async function postApprovalOnPR(run, by) {
+  const notes = [];
+  const cfg = scm.gh();
+  if (!cfg || !run.pr) return ['No GitHub pull request to comment on.'];
+  const R = `results/${run.runId}`;
+  const reviewer = (run.plan.stages.find((s) => s.id === 'review') || {});
+  const agentNote = c.readText(`${R}/pr-comment.md`).trim();
+  try {
+    if (agentNote) {
+      await scm.comment(cfg, run.pr.number, `${agentNote}\n\n<sub>Written by the **${reviewer.agent || 'qz-reviewer'}** agent (${reviewer.model ? reviewer.model.label : 'model'}) after reviewing this change against ${run.key}'s acceptance criteria. Posted by the QualiZeal harness when the change was approved in Kiro.</sub>`);
+    }
+    await scm.comment(cfg, run.pr.number, [
+      `**Gate 2 approved in Kiro** by ${by} at ${new Date().toUTCString()}.`,
+      '',
+      'This pull request is ready for a person to merge. Agents never push to main, approve or merge: the harness guard blocks it, and the merge is recorded with the name of whoever merges.',
+      '',
+      `<sub>QZ-Run: ${run.runId} · trace ${run.traceId}</sub>`,
+    ].join('\n'));
+    notes.push(`Posted on pull request #${run.pr.number}: the reviewer agent's note and the approval.`);
+  } catch (e) { notes.push(`Could not comment on the pull request: ${e.message}`); }
+  return notes;
+}
+
+async function reject(run, gate, by, reason) {
+  const ns = nextStage(run);
+  if (!ns || ns.id !== gate) return { ok: false, message: `${gate} is not the gate this run is waiting at.` };
+  const back = gate === 'G1' ? 'requirements' : 'build';
+  run.stageStatus[back] = 'pending';
+  for (const s of run.plan.stages) {
+    const order = run.plan.stages.findIndex((x) => x.id === s.id);
+    if (order > run.plan.stages.findIndex((x) => x.id === back)) run.stageStatus[s.id] = 'pending';
+  }
+  run.rework = { stage: back, reason: reason || 'no reason given', by, at: c.now() };
+  c.saveRun(run);
+  audit.append('gate.rejected', { run: run.runId, gate, by, reason });
+  c.event(run.runId, 'gate.rejected', { gate, by, reason });
+  c.handoff(run.runId, gate, { mode: 'human', status: 'rejected', by, summary: `${gate} sent back by ${by}: ${reason}` });
+  return { ok: true, message: `${gate} sent back by ${by}: "${reason}". The ${back} stage is handed out again with this reason. Run node harness/run.js next.` };
+}
+
+module.exports = { approve, reject, load, nextStage };

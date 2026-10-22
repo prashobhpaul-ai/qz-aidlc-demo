@@ -1,0 +1,18 @@
+{
+  "name": "qz-aidlc-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "QualiZeal AI-DLC: AWS AI-DLC Inception and Construction, run through a governed harness with custom agents, hooks and plugins in Kiro.",
+  "scripts": {
+    "preflight": "node harness/run.js preflight",
+    "tour": "node harness/run.js tour",
+    "test": "node --test \"apps/qz-assistant/tests/unit/*.test.*\" \"apps/qz-assistant/tests/api/*.test.js\"",
+    "test:e2e": "node node_modules/@playwright/test/cli.js test --config apps/qz-assistant/playwright.config.js"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

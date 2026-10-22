@@ -1,1 +1,0 @@
-{"version":"1.0.0","enabled":true,"name":"qz-platform-audit","description":"QualiZeal platform audit: appends every completed tool call (tool name, argument hash, redacted preview) to the hash-chained audit log.","when":{"type":"postToolUse","toolTypes":["write","shell"]},"then":{"type":"runCommand","command":"bun .kiro/tools/qz-platform-audit.ts hook"}}

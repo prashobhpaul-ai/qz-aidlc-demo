@@ -1,0 +1,20 @@
+{
+  "name": "qz-delivery",
+  "version": "1.0.0",
+  "description": "The delivery engine: readiness, complexity routing and model selection, the stage map onto AWS AI-DLC's Inception and Construction, packed briefs, clarifying questions, and the custom agents that do the model stages.",
+  "why": "AWS AI-DLC defines the method; the delivery engine runs it deterministically, sizes each story and puts each stage on the smallest agent that can do it well.",
+  "contributes": {
+    "agents": [".kiro/agents/qz-conductor.md", ".kiro/agents/qz-analyst.md", ".kiro/agents/qz-architect.md", ".kiro/agents/qz-developer.md", ".kiro/agents/qz-developer-pro.md", ".kiro/agents/qz-reviewer.md"],
+    "skills": [".kiro/skills/qz-harness/SKILL.md"],
+    "config": ["governance/model-routing.json", "knowledge/code-map.json"],
+    "code": ["harness/run.js", "harness/lib/stages.js", "harness/lib/router.js", "harness/lib/workitems.js", "harness/lib/briefs.js", "harness/lib/clarify.js"]
+  },
+  "triggers": {
+    "qz-conductor": "chosen by the person in Kiro's agent picker",
+    "qz-analyst": "requirements stage, tiers S and M",
+    "qz-architect": "functional design (tiers M and L); requirements and review for tier L",
+    "qz-developer": "build stage, tiers S and M",
+    "qz-developer-pro": "build stage, tier L",
+    "qz-reviewer": "review and pull-request write-up, tiers S and M"
+  }
+}

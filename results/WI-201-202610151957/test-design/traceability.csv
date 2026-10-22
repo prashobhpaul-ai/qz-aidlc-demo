@@ -1,9 +1,0 @@
-criterion,text,negative,cases,api,ui,parity,manual,automated,executed,passed
-AC-1,"Given the assistant page, When I type a question about AI-DLC, the harness, gates or credits and submit, Then an answer from the local knowledge files appears within 2 seconds with its source titles.",no,TC-WI-201-001 TC-WI-201-003,0,2,0,0,0,0,0
-AC-2,"Given a question the knowledge does not cover, When I submit it, Then the assistant says it does not have that knowledge and suggests what it can answer, and no source is shown.",no,TC-WI-201-001 TC-WI-201-005,0,2,0,0,0,0,0
-AC-3,"Given the API, When a client calls POST /api/chat with a question of fewer than 2 characters or more than 500, Then the API returns 400 with error code VALIDATION_FAILED.",yes,TC-WI-201-002,1,0,0,0,1,0,0
-AC-4,"Given ""Speak replies"" is on, When an answer arrives, Then the browser reads the answer aloud using speech synthesis, and a Stop button silences it.",no,TC-WI-201-001 TC-WI-201-006,0,2,0,0,0,0,0
-AC-5,"Given a browser with speech recognition, When I press the microphone and speak, Then the recognised text is submitted as my question and the reply is spoken back.",no,TC-WI-201-001 TC-WI-201-009,1,1,0,0,0,0,0
-AC-6,"Given the page, When speech recognition is not available, Then the microphone button is disabled with a title explaining why, and typing still works.",no,TC-WI-201-001 TC-WI-201-008,0,2,0,0,0,0,0
-AC-7,"Given the API, When a client calls GET /api/transcript, Then the last 50 turns are returned with time, question, whether it was answered and whether it came by voice.",no,TC-WI-201-001 TC-WI-201-007,1,1,0,0,1,0,0
-AC-8,"Given the finished app, When the test suite runs, Then every acceptance criterion here is covered by at least one test named after it, and the run report is stored in results.",no,TC-WI-201-001 TC-WI-201-004,1,1,0,0,0,0,0

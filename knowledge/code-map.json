@@ -1,0 +1,10 @@
+{
+  "$comment": "The knowledge plane's map of the code: which files make up each area, and the words that point at it. The router uses it to size a story; briefs use it to hand an agent only the files its story touches. Built once, no model per story.",
+  "modules": [
+    { "id": "chat-ui", "keywords": ["conversation", "chat", "message", "clear", "button", "welcome"], "files": ["apps/qz-assistant/public/conversation.js", "apps/qz-assistant/public/app.js", "apps/qz-assistant/public/index.html"] },
+    { "id": "voice", "keywords": ["speech", "aloud", "voice", "speak", "microphone", "mic"], "files": ["apps/qz-assistant/public/voice.js"] },
+    { "id": "retrieval", "keywords": ["search", "knowledge base", "retrieval", "ranking", "relevant", "sources"], "files": ["apps/qz-assistant/src/knowledge.js"] },
+    { "id": "api", "keywords": ["api", "endpoint", "server", "request"], "files": ["apps/qz-assistant/server.js"] },
+    { "id": "styling", "keywords": ["style", "colour", "color", "layout", "theme"], "files": ["apps/qz-assistant/public/styles.css"] }
+  ]
+}

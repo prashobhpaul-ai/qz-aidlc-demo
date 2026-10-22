@@ -1,3 +1,4 @@
+<!-- BEGIN AI-DLC:agents -->
 This project uses AI-DLC (AI-Driven Development Life Cycle) for structured development. Harness-specific setup, commands, and prerequisites live in each harness's own onboarding file (see Harness onboarding below).
 
 ## What AI-DLC does for you
@@ -45,7 +46,7 @@ For full documentation, see `docs/guide/` (User Guide), `docs/harness-engineerin
 
 ## Session Resumption
 
-On startup, resolve the active intent (the `aidlc/spaces/<active-space>/intents/active-intent` cursor) and check for its `<record>/aidlc-state.md`. If found, load prior context and offer to resume from last checkpoint. (A brand-new project has no work recorded yet; the first AI-DLC run creates that record for you.)
+On startup, resolve the active intent (the `aidlc/spaces/<active-space>/intents/active-intent` cursor) and check for its `<record>/aidlc-state.md`. If found, load prior context and wait for the person: when they invoke AI-DLC, the work carries on from the last checkpoint with no resume menu, and they can ask to redo, jump to a stage, or start fresh. (A brand-new project has no work recorded yet; the first AI-DLC run creates that record for you.)
 
 ## Git Integration
 
@@ -57,3 +58,4 @@ Commit the `aidlc/` workspace tree — the record (state, the per-clone audit sh
 - `aidlc/spaces/*/intents/*/runtime-graph.json` (also covers per-Bolt worktree fragments by relative-path glob)
 - `aidlc/spaces/*/intents/*/.aidlc-*` (the record's `.aidlc-engine/` framework state)
 - harness-local files your harness's shipped `.gitignore` block adds
+<!-- END AI-DLC:agents -->

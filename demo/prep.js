@@ -1,28 +1,21 @@
-#!/usr/bin/env node
 'use strict';
 
-/*
- * One-time demo preparation (run it from the Kiro chat: "Prepare the demo").
- *
- *  1. Installs the end-to-end test runner the assistant app already declares (@playwright/test, dev only).
- *     No browser is downloaded on Windows: the suite uses the laptop's Microsoft Edge.
- *  2. Replays the WI-201 reference run (zero credits) so observability/ and results/ are populated.
- *  3. Runs the preflight checks.
- */
+// Everything before a take, run by typing PREP DEMO in Kiro chat: demo hook mode, integrity check, git and the GitHub
+// repository (created and published if missing), the Jira stories put back to their starting state, then the preflight.
 
-const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const step = (title, cmd, cwd = ROOT) => {
-  process.stdout.write(`\n== ${title}\n`);
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8' });
-  const out = `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n');
-  process.stdout.write(out.slice(-8).join('\n') + '\n');
+const step = (title, args) => {
+  console.log(`\n== ${title}`);
+  const r = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit', windowsHide: true });
   return r.status === 0;
 };
 
-step('install the e2e test runner (dev dependency already in package.json)', 'npm install --no-audit --no-fund', path.join(ROOT, 'apps', 'qz-assistant'));
-if (process.platform !== 'win32') step('browser for e2e (non-Windows only)', 'npx playwright install chromium', path.join(ROOT, 'apps', 'qz-assistant'));
-step('replay the WI-201 reference run (zero credits)', 'node demo/reference-run.js --clean');
-step('preflight', 'node harness/run.js preflight');
+step('demo hook mode (AWS ritual hooks off, AWS steering on demand, QZ hooks on)', ['demo/hooks.js', 'quiet']);
+step('framework integrity', ['harness/run.js', 'integrity']);
+step('git and GitHub (repository created and main published if missing)', ['demo/setup-repo.js']);
+step('Jira stories (text rewritten, old harness comments removed, starting statuses)', ['demo/jira-ready.js']);
+step('preflight', ['harness/run.js', 'preflight']);
+console.log('\nIf demo hook mode changed anything above, restart Kiro before the demo.');

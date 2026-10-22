@@ -1,0 +1,37 @@
+{
+  "$comment": "The QZ guard checks every tool call an agent makes in Kiro (PreToolUse hook) against these rules, before the call runs. A refused call is recorded in the audit chain with its rule id. Context rules (open question, plan not approved, stage scope, assigned agent) live in harness/lib/guard.js.",
+  "tiers": {
+    "0": "Read: files, search. Never held.",
+    "1": "Write inside the active stage's scope (app code, the run's results).",
+    "2": "Harness actions under the harness identity: branches, commits, pull requests, Jira moves. Logged.",
+    "3": "People only: approve a gate, answer a question, push to main, merge, release."
+  },
+  "egressAllow": ["localhost", "127.0.0.1"],
+  "shell": [
+    { "id": "SH-GIT-PUSH", "tier": 3, "match": "(^|[\\s;&|(])git(\\.exe)?\\s+push\\b", "message": "Pushing is a tier 3 step: people only. The harness pushes feature branches itself; main is never pushed by an agent." },
+    { "id": "SH-GIT-WRITE", "tier": 2, "match": "(^|[\\s;&|(])git(\\.exe)?\\s+(commit|checkout|switch|tag|reset|merge|rebase|stash|cherry-pick|revert|am|apply|branch\\s+-[dDmMf])\\b", "message": "The harness owns branches, commits and tags (source-control adapter). Agents edit files only." },
+    { "id": "SH-GH-CLI", "tier": 3, "match": "(^|[\\s;&|(])gh(\\.exe)?\\s+(pr|repo|release|api|auth)\\b", "message": "Pull requests and releases are opened by the harness and merged by people, not through the GitHub CLI." },
+    { "id": "SH-REMOTE-PIPE", "tier": 3, "match": "(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)[^|\\n]*\\|\\s*(sh|bash|iex|Invoke-Expression|pwsh|powershell)\\b", "message": "Running a script straight from the internet is not allowed." },
+    { "id": "SH-SECRET-READ", "tier": 3, "match": "(cat|type|Get-Content|gc|more|less|head|tail|Select-String|findstr)\\s+[^\\n]*\\.env(\\.[A-Za-z0-9]+)?\\b", "message": "Secret files (.env.*) are read by the harness adapters only." },
+    { "id": "SH-DESTRUCTIVE", "tier": 3, "match": "(rm\\s+-[a-z]*r[a-z]*f?\\s+(/|~|\\*|\\.)(\\s|$))|(Remove-Item[^\\n]*-Recurse[^\\n]*\\s(\\\\|/|[A-Za-z]:\\\\?)(\\s|$))|(\\bdel\\s+/s\\b)|(\\bformat\\s+[A-Za-z]:)", "message": "Destructive command refused." },
+    { "id": "QZ-HUMAN-ONLY", "tier": 3, "match": "(harness[\\\\/]run\\.js\\s+(gate|answer|merge|reset))|(\\bAPPROVE\\s+G[12]\\b)|(demo[\\\\/]reset\\.js)", "message": "Approving a gate, answering a question, merging and resetting are for a person. A person types APPROVE G1 / APPROVE G2 or the answer in the chat." },
+    { "id": "QZ-TAMPER", "tier": 3, "match": "(>|>>|Set-Content|Add-Content|Out-File|Remove-Item|\\brm\\b|\\bdel\\b|\\bmv\\b|\\bmove\\b|Move-Item|\\bcp\\b|\\bcopy\\b|Copy-Item|Rename-Item)[^\\n]*(observability|governance|\\.kiro|integrations)[\\\\/]", "message": "The harness's records, policy and Kiro configuration are protected from agents." }
+  ],
+  "write": [
+    { "id": "WR-PROTECTED", "tier": 3, "match": "^(\\.kiro|harness|governance|plugins|observability|integrations|\\.github|demo|aidlc)/", "message": "Agents change the app and the run's results only. The harness, its policy, its records and AWS AI-DLC's files are protected." },
+    { "id": "WR-SECRET-FILE", "tier": 3, "match": "(^|/)\\.env(\\.|$)", "message": "Secret files are managed by a person." }
+  ],
+  "secrets": [
+    { "id": "SEC-AWS-KEY", "match": "AKIA[0-9A-Z]{16}" },
+    { "id": "SEC-PRIVATE-KEY", "match": "-----BEGIN [A-Z ]*PRIVATE KEY-----" },
+    { "id": "SEC-GITHUB-TOKEN", "match": "(ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})" },
+    { "id": "SEC-ATLASSIAN-TOKEN", "match": "ATATT[A-Za-z0-9_\\-=]{30,}" },
+    { "id": "SEC-GENERIC", "match": "(password|passwd|secret|api[_-]?key)\\s*[:=]\\s*['\"][^'\"\\s]{8,}['\"]" }
+  ],
+  "codePolicy": [
+    { "id": "POL-EVAL", "match": "\\beval\\s*\\(", "message": "eval() is not allowed in application code." },
+    { "id": "POL-CHILD-PROCESS", "match": "require\\(['\"](node:)?child_process['\"]\\)", "message": "Application code must not spawn processes." },
+    { "id": "POL-SKIPPED-TEST", "match": "\\b(test|it|describe)\\.(skip|only)\\(", "message": "Skipped or focused tests are not allowed in a merge." },
+    { "id": "POL-EXTERNAL-HTTP", "match": "https?://(?!localhost|127\\.0\\.0\\.1)[a-z0-9.-]+\\.[a-z]{2,}", "message": "The app must not call external services." }
+  ]
+}

@@ -7,16 +7,18 @@
 // approved plan + unit test instructions. Both the dispatch guard and autonomous
 // swarm referee consume the same contract.
 
+import { DEFAULT_SUBPROCESS_TIMEOUT_MS } from "./aidlc-runtime-budget.ts";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   type AcceptedChange,
   authorityFor,
   activeIntentUuid,
   delegatedWorktreeIntent,
   decideFence,
+  aidlcOwnedSourceKey,
   attemptEventDefinitelyBefore,
   assertNoSymlinkInChainOrThrow,
   auditBlockField,
@@ -29,39 +31,59 @@ import {
   docsRoot,
   errorMessage,
   getField,
+  guardPolicyAcceptsChanges,
+  guardStandAsideSpeaks,
   guardStoodAsideLine,
   gitCommitSourceListing,
-  isoTimestamp,
   latestLedgerSession,
   latestMainWorkflowStageRunFloorForProject,
   legacyBoltName,
   legacyWorktreePath,
   maximalAttemptEvents,
+  onlyAidlcFilesChangedInSwarmStage,
   LEGACY_PLAN_APPROVAL_RECOVERY_CHOICE,
   clearPlanApprovalChallenge,
   clearPlanApprovalLegacyOffer,
-  clearPlanApprovalOverrideRequest,
+  clearEngineAskMark,
   clearPlanApprovalReceipt,
   readActiveDirectiveMarker,
+  authorizedVerificationCommand,
+  readIssuedDirectiveMarker,
   readAuditShardEvents,
   readBaselineSourceSnapshot,
   readPlanApprovalChallenge,
+  resolveInvokingSessionId,
   readPlanApprovalLegacyOffer,
   readPlanApprovalLegacyWindow,
   readPlanApprovalLegacyRecoveryChallenge,
-  readPlanApprovalOverrideRequest,
+  engineAskMark,
+  readApprovedPlanCopy,
   readPlanApprovalReceipt,
   readPlanApprovalResponse,
   readPlanApprovalViolation,
   readProtectedQuestion,
+  protectedQuestionsElsewhere,
+  moveProtectedQuestion,
+  DECISION_PAIRING_EVENTS,
+  decisionAnsweredBy,
+  CONSTRUCTION_POLICY_CHECKPOINT,
+  VERIFICATION_COMMAND_CHECKPOINT,
+  sortAttemptEvents,
+  planApprovalChallengeRelativePath,
   readRegularFileNoFollowOrThrow,
   recordDir,
   recordFileTargetOrThrow,
+  recordRelativeFileName,
   relativeRecordDir,
   recordAcceptedChanges,
   recordGuardStoodAside,
+  recordHookDrop,
+  rejectionAtRunFloor,
+  rejectionIsFreshAttempt,
   renderChangedPaths,
+  renderSourcePathKeys,
   governedChangeControl,
+  intentRepos,
   resolveBoltDag,
   resolveBoltIdentity,
   resolveAuditWorktreePath,
@@ -76,10 +98,14 @@ import {
   serializeSourceListing,
   sourceListingSha256,
   parseSourceListing,
+  personSpokeSinceGate,
   structuredField,
+  structuredFieldSpan,
   toPosix,
   stripRecommendedDecorator,
+  sameWorkspaceSource,
   UNBINDABLE_FINGERPRINT,
+  PLAN_APPROVAL_ASK_TYPE,
   validateUnitName,
   visibleMarkdownLines,
   withActiveDirectiveLock,
@@ -91,27 +117,47 @@ import {
   writeActiveDirectiveMarker,
   writeBaselineSourceSnapshot,
   writeBufferAtomic,
+  writeRecordFileNoFollow,
   writePlanApprovalChallenge,
   writePlanApprovalLegacyRecoveryResponse,
-  writePlanApprovalOverrideRequest,
+  noteEngineAskMark,
+  humanTurnState,
+  latestPersonTurn,
+  personRepliedAfter,
+  unattendedHumanPresenceHint,
+  writeApprovedPlanCopy,
   writePlanApprovalReceipt,
+  runtimeSessionHint,
   writePlanApprovalResponse,
   writeProtectedResponse,
+  markProtectedQuestionReplied,
+  readProtectedResponse,
+  PROTECTED_RESPONSE_WORDS_MAX_CHARS,
   writeWorkspaceSourceSnapshot,
   type GuardRemedyOp,
   type ActiveDirectiveMarker,
   type AuditShardEvent,
-  type PlanApprovalOverrideRequest,
   type PlanApprovalReceiptKey,
   type PlanApprovalBatchMember,
   type PlanApprovalRuntimeBatch,
   type PlanApprovalRuntimeChallenge,
+  type PlanApprovalRuntimeResponse,
   type PlanApprovalRuntimeIdentity,
   type PlanApprovalRuntimeProvenance,
+  type ApprovedPlanCopy,
   type PlanApprovalRuntimeReceipt,
   type WorkspaceSourceState,
   type WorkspaceSourceListing,
+  type ProtectedQuestion,
+  PLAN_APPROVAL_ASKED_BY_ENGINE,
+  planApprovalAskIsOpen,
+  TESTING_POSTURE_SUBCOMMANDS,
 } from "./aidlc-lib.ts";
+import { CHECK_GLOSS } from "./aidlc-guard-fences.ts";
+import { aidlcToolInvocation, entrySkillInvocation, swarmUnitTestCommand } from "./aidlc-runtime-paths.ts";
+import {
+  APPROVAL_GATE_CHOICES, exactOptionPick, isNonAnswer, isOneOfChoices, pickerOffersChoices, protectedQuestionPick,
+} from "./aidlc-reply-reader.ts";
 
 export type TestingMethodology = "tdd" | "bdd" | "atdd" | "test-after" | "custom";
 export type TestStrategy = "minimal" | "standard" | "comprehensive";
@@ -172,15 +218,27 @@ export interface CodeGenerationApproval {
   directiveEpoch: string | null;
   /** Operational provenance failure, independent of the plan-approval fence. */
   executionFailure?: string;
-  /** The reason is the strict source-drift refusal; its remedy is PLAN_SOURCE_DRIFT_REMEDY. */
-  sourceDrift?: true;
   /** The current receipt is a human break-glass override (content and attempt only). */
   override?: true;
+  /**
+   * The receipt recorded for this plan question was written by plan approval
+   * off (built without asking), not by a person's answer.
+   */
+  skipped?: true;
 }
 
 export interface CodeGenerationTarget {
   unit: string | null;
 }
+
+/**
+ * The Code Generation directive `next` is about to issue: a run-stage for one
+ * Unit (or none), or an invoke-swarm for a group. While `next` routes it, this
+ * directive, not the one it replaces, names the plan(s) being asked about.
+ */
+export type CodeGenerationIssuance =
+  | { kind: "run-stage"; unit?: string }
+  | { kind: "invoke-swarm"; units: string[] };
 
 export interface CodeGenerationAuthority extends CodeGenerationTarget {
   targetId: string;
@@ -223,23 +281,25 @@ export const PLAN_SOURCE_DRIFT_REMEDY =
   "Re-run the fingerprint command and re-present the plan.";
 
 // The break-glass exit. It is always the LAST remedy listed, it is never
-// proposed or initiated by the conductor, and it is opened only by the human
-// typing the phrase below as a prompt (the human-turn hook records that typed
-// prompt; a picked option never counts).
-export const PLAN_APPROVAL_OVERRIDE_PHRASE = "Override Plan Approval: <reason>";
-export const PLAN_APPROVAL_OVERRIDE_PHRASE_RE = /^override plan approval:\s*(\S.*)$/i;
+// proposed or initiated by the conductor, and it is recorded only on the
+// person's own reply after the refusal that offers it was shown, in whatever
+// words they use or a pick (personAskedForPlanApprovalOverride).
 export const PLAN_APPROVAL_BREAK_GLASS_REMEDY =
-  "Break glass (human only): type exactly `Override Plan Approval: <reason>` in chat; " +
-  "the conductor then runs answer --override with that reason.";
+  "Last resort, only on the person's own word: if they want the plan built anyway, they can say so, " +
+  "and it is recorded as their approval with no check of the project's files.";
 export const PLAN_APPROVAL_OVERRIDE_HUMAN_ONLY =
-  "Plan Approval override is human-only: the human must type exactly " +
-  "`Override Plan Approval: <reason>` in chat; then re-run this command with that reason.";
+  "Building the plan anyway needs the person's own reply after they were shown why the plan cannot be " +
+  "checked, and there is none. Show them what next says, end the turn, and record this only if they then " +
+  "ask to build it anyway.";
 
 export class PlanApprovalSourceDriftError extends Error {
   readonly remedy = PLAN_SOURCE_DRIFT_REMEDY;
-  constructor(message: string) {
+  /** The source cannot be read at all, so the message offers building anyway. */
+  readonly unbound: boolean;
+  constructor(message: string, unbound = false) {
     super(message);
     this.name = "PlanApprovalSourceDriftError";
+    this.unbound = unbound;
   }
 }
 
@@ -257,9 +317,9 @@ export interface PlanApprovalRemedy {
 }
 
 export const PLAN_APPROVAL_REPAIR_SOURCE_BOUNDARY_REMEDY =
-  "Repair the source boundary: shrink or exclude the offending path, declare real " +
-  "source under an excluded directory in .aidlc-source-paths.json, or remove the " +
-  "broken symlink; then re-run the fingerprint command and re-present the plan.";
+  "Repair the source boundary: add the offending path to the exclude list in " +
+  ".aidlc-source-paths.json, declare real source under an excluded directory in its " +
+  "paths list, or remove the broken symlink; then run next.";
 
 export function planApprovalUnbindableRemedies(): PlanApprovalRemedy[] {
   return [
@@ -318,9 +378,18 @@ export function planSourceDriftStrictMessage(paths: string[] | null, unbound = f
 /** The relaxed human sentence for source drift after the plan was approved. */
 export function planSourceDriftRelaxedNotice(paths: string[] | null, unbound = false): string {
   return (
-    `${describeSourceDrift(paths, unbound)} Continuing (Guard Policy: relaxed or off). ` +
-    "Say 'review the plan again' to reopen approval."
+    `${describeSourceDrift(paths, unbound)} Carrying on. ` +
+    "Do you want me to go over the plan with you again?"
   );
+}
+
+/**
+ * Other code moved after the human approved the plan. On every Guard Policy the
+ * build continues: approval is about the plan, and the person hears once what
+ * moved. The line comes as the build starts, so it offers nothing to do first.
+ */
+export function planSourceMovedNotice(paths: string[] | null, unit: string | null): string {
+  return `${describeSourceDrift(paths)} Building ${unit ?? "the code"} now.`;
 }
 
 /**
@@ -334,7 +403,8 @@ export function planSourceDriftRelaxedNotice(paths: string[] | null, unbound = f
  * behind the dispatch guard and `next` does not. An invalid memory value is
  * the resolver's validation error under both. After a real approval, a verified
  * lowered plan-approval fence also permits drift under a strict policy; this
- * changes execution provenance, never the recorded human approval.
+ * changes execution provenance, never the recorded human approval. After
+ * approval the paths leave AI-DLC's own files out (an update the person took).
  */
 function judgePlanSourceDrift(
   projectDir: string,
@@ -343,12 +413,21 @@ function judgePlanSourceDrift(
   current: WorkspaceSourceState | null,
   trace: boolean,
   loweredFence = false,
+  afterApproval = false,
 ): { accepted: AcceptedChange } | { refusal: PlanApprovalSourceDriftError } {
-  const paths = workspaceSourceChangedPaths(projectDir, CODE_GENERATION_STAGE, recorded, current);
+  const paths = workspaceSourceChangedPaths(projectDir, CODE_GENERATION_STAGE, recorded, current, afterApproval);
   const unbound = current === null;
   const resolution = trace ? governedChangeControl(projectDir) : resolveChangeControl(projectDir);
-  if (resolution.value === "strict" && !loweredFence) {
-    return { refusal: new PlanApprovalSourceDriftError(planSourceDriftStrictMessage(paths, unbound)) };
+  // Once the human approved the plan, source that moved elsewhere is never a
+  // reason to ask again: the approval is about the plan and its test
+  // instructions, so the build continues with one line naming what moved. Only
+  // a source that cannot be read at all stays a strict refusal, because then
+  // nothing can say what the build starts from. Before approval (the recorded
+  // decision and answer of the legacy picker path) a strict policy still
+  // refuses, so nothing written during the approval window rides on it.
+  const moved = afterApproval && !unbound;
+  if (resolution.value === "strict" && !loweredFence && !moved) {
+    return { refusal: new PlanApprovalSourceDriftError(planSourceDriftStrictMessage(paths, unbound), unbound) };
   }
   return {
     accepted: {
@@ -358,11 +437,27 @@ function judgePlanSourceDrift(
       changed: paths,
       recorded,
       current: current?.fingerprint ?? UNBINDABLE_FINGERPRINT,
-      notice: loweredFence && resolution.value === "strict"
-        ? `${describeSourceDrift(paths, unbound)} Continuing (plan-approval check is off). Say 'review the plan again' to reopen approval.`
-        : planSourceDriftRelaxedNotice(paths, unbound),
+      notice: moved
+        ? planSourceMovedNotice(paths, unit)
+        : loweredFence && resolution.value === "strict"
+          ? `${describeSourceDrift(paths, unbound)} Carrying on, since the plan approval check (${CHECK_GLOSS["plan-approval"]}) ` +
+            "is off for this work. Do you want me to go over the plan with you again?"
+          : planSourceDriftRelaxedNotice(paths, unbound),
     },
   };
+}
+
+// Files moved since the approval, and every one of them is AI-DLC's own (an
+// update the person took): nothing of theirs changed, so the start records no
+// change and says nothing. Read from the listing kept for the approved source.
+function onlyAidlcFilesMovedSinceApproval(
+  projectDir: string,
+  certified: string,
+  current: WorkspaceSourceState,
+): boolean {
+  const moved = workspaceSourceChangedPaths(projectDir, CODE_GENERATION_STAGE, certified, current);
+  return moved !== null && moved.length > 0 &&
+    workspaceSourceChangedPaths(projectDir, CODE_GENERATION_STAGE, certified, current, true)?.length === 0;
 }
 
 /** Keep the listing behind the current fingerprint so a later drift can name paths. */
@@ -373,10 +468,35 @@ function keepWorkspaceSourceSnapshot(
   if (state !== null) writeWorkspaceSourceSnapshot(projectDir, CODE_GENERATION_STAGE, state);
 }
 
+// Only an agent that started the build without `next` meets this: `next`
+// says how to go on, building anyway included, so that is the step named.
 function generationSourceUnavailableMessage(): string {
   return `Code Generation cannot start because the workspace source cannot be bound${workspaceSourceFailureSuffix()}. ` +
-    "Repair the source boundary and retry generation; the earlier approval and plan-approval setting are unchanged. " +
-    PLAN_APPROVAL_BREAK_GLASS_REMEDY;
+    "Repair the source boundary, then run next; the earlier approval and plan-approval setting are unchanged.";
+}
+
+/**
+ * With the plan-approval check standing aside (Guard Policy relaxed or off),
+ * or plan approval off for this plan, a project whose files cannot all be read
+ * is built without a record of where the build started, instead of stopping:
+ * that record only serves a comparison those settings do not make. The
+ * approval stays the person's own.
+ */
+export function codeGenerationBuildsWithoutSource(
+  projectDir: string,
+  target: CodeGenerationTarget,
+  planApprovalSkipped = false,
+): boolean {
+  if (planApprovalSkipped) return true;
+  try {
+    return codeGenerationPlanApprovalFence(projectDir, target).decision === "stand-aside";
+  } catch {
+    return false;
+  }
+}
+
+export function buildWithoutSourceNotice(): string {
+  return `Building without a check of the project's files: they could not all be read${workspaceSourceFailureSuffix()}.`;
 }
 
 // Re-baseline the `[Planned Source]` tag in a questions file to `fingerprint`.
@@ -393,21 +513,6 @@ function upsertPlannedSourceTag(questions: string, fingerprint: string): string 
     }
   }
   throw new Error("Plan Approval questions file has no [Planned Source]: tag to re-baseline");
-}
-
-// Withdraw the standing approval: blank the latest Plan Approval [Answer]: so
-// the fingerprint may be regenerated. Only fingerprint --reapprove calls this;
-// it never grants anything, it only removes an approval the source no longer
-// covers, and the conductor must re-present the question afterwards.
-function withdrawPlanApproval(questions: string): string {
-  const eol = questions.includes("\r\n") ? "\r\n" : "\n";
-  const raw = questions.split(/\r?\n/);
-  const latest = latestPlanApproval(questions);
-  if (latest.answerLine === null) {
-    throw new Error("Plan Approval questions file has no [Answer]: tag to reset");
-  }
-  raw[latest.answerLine] = "[Answer]:";
-  return raw.join(eol);
 }
 
 interface ClassifiedPosture {
@@ -462,7 +567,21 @@ export function recordedApprovalFingerprint(questions: string): string | null {
   }
   return null;
 }
-const APPROVE_PLAN_RE = /^(?:[A-Z][.)][ \t]*)?["']?Approve Plan["']?$/i;
+// "Plan approval off" is the engine's own record for a plan built without
+// asking. It grants nothing alone: every reader also needs the engine's receipt.
+const APPROVE_PLAN_RE = /^(?:(?:[A-Z][.)][ \t]*)?["']?Approve Plan["']?|Plan approval off)$/i;
+
+/**
+ * The label on a recorded `[Answer]:` line: the option letter the engine's own
+ * recorder writes ("A. Approve Plan") or a picker echoes ("B) Request Changes",
+ * "a. Approve Plan": APPROVE_PLAN_RE reads the letter in either case, so this
+ * does too), and quotes around the label, are not the answer. Every reader
+ * compares the label, so the engine's recorded line and a hand-written one
+ * read the same.
+ */
+export function planApprovalAnswerLabel(answer: string): string {
+  return answer.trim().replace(/^[A-Za-z][.)][ \t]*/, "").replace(/^["']|["']$/g, "").trim();
+}
 const QUESTION_PREFIX_RE =
   /^(?:(?:q(?:uestion)?[ \t]*)?\d+[ \t]*[:.)-][ \t]*)/i;
 const NUMBERED_QUESTION_HEADING_RE =
@@ -543,6 +662,65 @@ function structuredMethodology(value: string): TestingMethodology {
   throw new Error(
     `Invalid Testing Posture Methodology "${value}". Expected one of: tdd, bdd, atdd, test-after, custom.`,
   );
+}
+
+// A Methodology value that leads with one of the five and then explains it:
+// "test-after (evidence and org default agree - ...)".
+const METHODOLOGY_WITH_REASONS =
+  /^[`*_]*(tdd|bdd|atdd|test-after|custom)[`*_]*(?=$|[\s(:;,])[\s:;,]*(.*)$/i;
+// Reasons that name a second methodology describe a mix ("tdd for the domain,
+// test-after for adapters"), which is `custom`, so they are never split.
+const METHODOLOGY_NAME = /(?<![\w-])(tdd|bdd|atdd|test[- ]after|custom)(?![\w-])/gi;
+
+// A practices draft's Testing Posture section made readable by the renderer
+// before practices-promote writes it to team.md: the Methodology field must be
+// one bare value. A value that leads with one and then gives its reasons
+// becomes that value, and the reasons move to a `Methodology evidence` line,
+// which the renderer does not read. `problem` says what to fix when the field
+// cannot be read even so; nothing is rewritten then.
+export function promotableTestingPosture(
+  section: string,
+): { section: string; problem: string | null } {
+  const value = structuredField(classifiablePostureText(section), "Methodology");
+  if (value === null) return { section, problem: null };
+  try {
+    structuredMethodology(value);
+    return { section, problem: null };
+  } catch {
+    // Not one bare value: try to split off the reasons below.
+  }
+  const unreadable = {
+    section,
+    problem:
+      `The Testing Posture Methodology "${value}" is not one of tdd, bdd, atdd, test-after, custom. ` +
+      "Write the Methodology line as one of those values and nothing else (custom for a mix of them, " +
+      'with the order in the Ordering line), and put the reasons in a separate "Methodology evidence" line.',
+  };
+  const lead = value.trim().match(METHODOLOGY_WITH_REASONS);
+  const span = structuredFieldSpan(section, "Methodology");
+  if (!lead || !span || span.value !== value) return unreadable;
+  const named = lead[1].toLowerCase();
+  for (const other of lead[2].matchAll(METHODOLOGY_NAME)) {
+    if (other[1].toLowerCase().replace(" ", "-") !== named) return unreadable;
+  }
+  const lines = section.split(/\r?\n/);
+  const head = lines[span.start].match(/^(.*?Methodology(?:\*\*)?[ \t]*:)/i);
+  if (!head) return unreadable;
+  let reasons = lead[2].trim();
+  const wrapped = reasons.match(/^\((.*)\)\.?$/s);
+  if (wrapped) reasons = wrapped[1].trim();
+  const field = [`${head[1]} ${named}`];
+  if (reasons) {
+    field.push(`${head[1].replace(/Methodology/i, (word) => `${word} evidence`)} ${reasons}`);
+  }
+  lines.splice(span.start, span.end - span.start, ...field);
+  const reduced = lines.join("\n");
+  try {
+    classifyPosture(reduced);
+  } catch {
+    return unreadable;
+  }
+  return { section: reduced, problem: null };
 }
 
 function defaultOrdering(methodology: TestingMethodology): string {
@@ -1076,6 +1254,50 @@ export function renderTestingContract(contract: TestingPostureContract): string 
   return `${CONTRACT_HEADING}\n\n\`\`\`json\n${JSON.stringify(contract, null, 2)}\n\`\`\`\n`;
 }
 
+/**
+ * The plan with its `## Testing Contract` section replaced by this contract's
+ * rendering, or null when the plan has no such section to replace.
+ *
+ * The block is engine output, so a posture change (memory, scope, test
+ * strategy, project type, or a new AIDLC version) leaves a correct block that
+ * is simply out of date, and rendering it again restores exactly what the
+ * engine would have written. The section is found the way `rawMarkdownSection`
+ * finds it, tracking fences, so a `## Testing Contract` line quoted inside a
+ * fenced block in the plan body is never mistaken for the real heading.
+ */
+export function replaceTestingContractSection(
+  plan: string,
+  contract: TestingPostureContract,
+): string | null {
+  const crlf = plan.includes("\r\n");
+  const lines = plan.replace(/\r\n/g, "\n").split("\n");
+  let start = -1;
+  let end = lines.length;
+  let inFence = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (/^```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (start < 0 && line.trimEnd() === CONTRACT_HEADING) {
+      start = index;
+      continue;
+    }
+    if (start >= 0 && /^## [^\n]*$/.test(line)) {
+      end = index;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  const before = lines.slice(0, start).join("\n").replace(/\n+$/, "");
+  const after = lines.slice(end).join("\n").replace(/^\n+/, "").replace(/\n+$/, "");
+  const rendered = renderTestingContract(contract).replace(/\n+$/, "");
+  const text = `${before}${before ? "\n\n" : ""}${rendered}\n${after ? `\n${after}\n` : ""}`;
+  return crlf ? text.replace(/\n/g, "\r\n") : text;
+}
+
 function rawMarkdownSection(content: string, heading: string): string {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const body: string[] = [];
@@ -1097,27 +1319,80 @@ function rawMarkdownSection(content: string, heading: string): string {
   return found ? body.join("\n") : "";
 }
 
-export function parseTestingContract(plan: string): TestingPostureContract | null {
+export type TestingContractDefect = "missing" | "invalid-json" | "mismatch";
+
+/**
+ * The embedded contract, or which of the three failures stopped it. Each needs
+ * a different repair, so a refusal names the one that applies instead of one
+ * "no valid block" for all of them.
+ */
+export function readTestingContract(
+  plan: string,
+): { contract: TestingPostureContract } | { defect: TestingContractDefect; detail?: string } {
   const section = rawMarkdownSection(plan, CONTRACT_HEADING);
   const match = section.match(/```json[ \t]*\r?\n([\s\S]*?)\r?\n```/i);
-  if (!match) return null;
+  if (!match) return { defect: "missing" };
+  let parsed: TestingPostureContract;
   try {
-    const parsed = JSON.parse(match[1]) as TestingPostureContract;
-    if (
-      parsed.version !== 1 ||
-      !/^sha256:[0-9a-f]{64}$/.test(parsed.contract_sha256 ?? "")
-    ) {
-      return null;
-    }
-    const { contract_sha256: recorded, ...body } = parsed;
-    return hashObject(body) === recorded ? parsed : null;
-  } catch {
-    return null;
+    parsed = JSON.parse(match[1]) as TestingPostureContract;
+  } catch (error) {
+    return { defect: "invalid-json", detail: errorMessage(error) };
+  }
+  if (
+    parsed === null ||
+    typeof parsed !== "object" ||
+    parsed.version !== 1 ||
+    !/^sha256:[0-9a-f]{64}$/.test(parsed.contract_sha256 ?? "")
+  ) {
+    return { defect: "mismatch" };
+  }
+  const { contract_sha256: recorded, ...body } = parsed;
+  return hashObject(body) === recorded ? { contract: parsed } : { defect: "mismatch" };
+}
+
+export function parseTestingContract(plan: string): TestingPostureContract | null {
+  const read = readTestingContract(plan);
+  return "contract" in read ? read.contract : null;
+}
+
+/**
+ * The repair for a contract readTestingContract refused. The block is engine
+ * output: re-rendering is the only fix, and a mismatch usually means the file
+ * was rewritten after rendering, so the message says how to avoid that too.
+ */
+export function testingContractDefectMessage(
+  defect: TestingContractDefect,
+  then = "re-run the fingerprint command",
+): string {
+  const render = `\`${aidlcToolInvocation("testing-posture")} render\``;
+  const heading = `\`${CONTRACT_HEADING}\``;
+  const replace =
+    `Run ${render}, replace the whole ${heading} section with its output, then ${then}. ` +
+    "Edit AIDLC artifacts with your file-editing tool, not a shell command that rewrites the file " +
+    "(for example PowerShell Set-Content or Out-File), which can re-encode its characters.";
+  switch (defect) {
+    case "missing":
+      return `code-generation-plan.md has no \`\`\`json block under a ${heading} heading. ` +
+        `Run ${render}, paste its complete output into the plan unchanged, then ${then}.`;
+    case "invalid-json":
+      // The parser's own message can quote the plan's text, so it stays out:
+      // the repair is the same whatever the parser saw.
+      return `the ${heading} block in code-generation-plan.md is not valid JSON. ${replace}`;
+    case "mismatch":
+      return `the ${heading} block in code-generation-plan.md changed after it was rendered, ` +
+        "so its contract_sha256 no longer matches its content. Do not edit the contract or recompute the hash by hand. " +
+        replace;
   }
 }
 
+// The embedded contract's problem in words, or null when it reads cleanly.
+function testingContractDefectReason(plan: string): string | null {
+  const read = readTestingContract(plan);
+  return "defect" in read ? testingContractDefectMessage(read.defect) : null;
+}
+
 /** Hash validity alone does not make a contract executable. */
-function usableTestingContract(contract: TestingPostureContract | null): boolean {
+export function usableTestingContract(contract: TestingPostureContract | null): boolean {
   if (!contract) return false;
   const strings = (value: unknown): value is string[] =>
     Array.isArray(value) && value.every((entry) => typeof entry === "string");
@@ -1278,7 +1553,9 @@ export function approvalFingerprint(
 // permits the current content, labelled as current and recorded as a stand-aside.
 // The brief is produced here, so no conductor reads the plan
 // file into a prompt itself. The worker's own progress marks live in the plan
-// file it ticks as it works, not in the brief.
+// file it ticks as it works, not in the approved plan the brief carries; a
+// build picked up after an interruption gets them in a separate progress
+// section (see "Picking up an interrupted build" below).
 
 export interface WorkerBrief {
   unit: string | null;
@@ -1297,12 +1574,51 @@ export function planReviewAppendix(plan: string): string {
   return plan.slice(body.length);
 }
 
+/**
+ * The `## ` sections every worker brief carries, as `brief` prints them, by
+ * family: the plan and instructions headings say "Approved" with the
+ * plan-approval fence on and "Current" with it off. The plan-approval guard's
+ * handoff check wants one line of each family, so a brief printed under either
+ * fence state passes a dispatch made under the other: the person's own switch,
+ * flipped between the brief command and the dispatch, never reads as a cut brief.
+ */
+export const WORKER_BRIEF_SECTIONS: ReadonlyArray<ReadonlyArray<string>> = [
+  ["## Files and commands"],
+  ["## The plan file"],
+  ["## Approved plan", "## Current plan (plan-approval fence off)"],
+  ["## Approved unit-test instructions", "## Current unit-test instructions"],
+];
+
+// A Unit of a parallel batch runs the tests the person approved through AI-DLC's
+// own check rather than as one more command for the person to allow; from the
+// main folder, where the tool path and the project are the batch's.
+function swarmUnitTestsLine(projectDir: string, unit: string | null): string {
+  if (!unit) return "";
+  let state: string;
+  try {
+    state = readFileSync(stateFilePath(projectDir), "utf-8");
+  } catch {
+    return "";
+  }
+  const marker = readActiveDirectiveMarker(projectDir, state);
+  const approved = authorizedVerificationCommand(projectDir, state);
+  if (marker?.kind !== "invoke-swarm" || !marker.units?.includes(unit) || !approved) return "";
+  return `\nTo run the tests the person approved (\`${approved.label}\`), run \`${swarmUnitTestCommand(unit)}\` ` +
+    `as a command of its own from the project's main folder \`${resolve(projectDir)}\`, not from your worktree and ` +
+    "with no `cd` before it: it runs them in your worktree and shows their output, and its JSON line says " +
+    "`\"converged\":true` when they pass.\n";
+}
+
 export function workerBrief(
   projectDir: string,
   target: CodeGenerationTarget,
 ): WorkerBrief {
-  const approval = evaluateCodeGenerationApproval(projectDir, target);
-  const continuation = approval.ok ? null : codeGenerationContinuation(projectDir, target);
+  refuseWhileRulesArrive(projectDir);
+  // Under Guard Policy off a build step set aside since it was issued is still
+  // the step: its target and the approval for it decide, as when it was current.
+  const issued = setAsideBuildUnderOff(projectDir) ?? undefined;
+  const approval = evaluateCodeGenerationApproval(projectDir, target, issued);
+  const continuation = approval.ok ? null : codeGenerationContinuation(projectDir, target, issued);
   if ((!approval.ok && !continuation) ||
     (!continuation && (approval.contractHash === null || approval.approvalFingerprint === null))) {
     throw new Error(
@@ -1319,7 +1635,7 @@ export function workerBrief(
   const plan = continuation?.artifacts.plan ?? readFileSync(join(stageDir, "code-generation-plan.md"), "utf-8");
   const instructions = continuation?.artifacts.instructions ??
     readFileSync(join(stageDir, "unit-test-instructions.md"), "utf-8");
-  const authority = continuation?.authority ?? resolveCodeGenerationAuthority(projectDir, target);
+  const authority = continuation?.authority ?? resolveCodeGenerationAuthority(projectDir, target, issued);
   const contractHash = continuation?.artifacts.contractHash ?? approval.contractHash!;
   const snapshotFingerprint = approvalFingerprint(
     plan,
@@ -1337,22 +1653,664 @@ export function workerBrief(
   const marker = target.unit
     ? `AIDLC-UNIT: ${target.unit}`
     : "AIDLC-STAGE: code-generation";
+  const resume = codeGenerationResume(projectDir, target, { plan, content: snapshotFingerprint, issued });
+  // The worker's ticks are what a pick-up reads, so it is told where the plan
+  // file is and that ticking is its one change to it.
+  const planFile = toPosix(relative(projectDir, join(stageDir, "code-generation-plan.md")));
+  const [[files], [planFileSection], planHeadings, instructionHeadings] = WORKER_BRIEF_SECTIONS;
   const brief =
     `${marker}\n` +
     `AIDLC-TESTING-CONTRACT: ${contractHash}\n` +
-    (continuation ? "\n## Current plan (plan-approval fence off)\n\n" : "\n## Approved plan\n\n") +
+    (resume ? progressSection(resume) : "") +
+    `\n${files}\n\n${FILE_TOOLS_RULE}\n${swarmUnitTestsLine(projectDir, target.unit)}` +
+    `\n${planFileSection}\n\nTick each step's box in \`${planFile}\` as you finish the step. ` +
+    "That is the only change you make to that file.\n" +
+    `\n${continuation ? planHeadings[1] : planHeadings[0]}\n\n` +
     `${projectedPlan}\n` +
-    (continuation ? "\n## Current unit-test instructions\n\n" : "\n## Approved unit-test instructions\n\n") +
+    `\n${continuation ? instructionHeadings[1] : instructionHeadings[0]}\n\n` +
     projectInstructionsContent(instructions);
+  if (continuation) recordContinuedStaleContract(projectDir, continuation);
   return {
     unit: approval.unit,
     contractHash,
     brief,
     appendixStripped: planReviewAppendix(plan.replace(/^\uFEFF/, "")).length > 0,
     ...(continuation ? {
-      changeNotices: [recordCodeGenerationContinuation(projectDir, continuation, "brief")],
+      changeNotices: recordCodeGenerationContinuation(projectDir, continuation, "brief"),
     } : {}),
   };
+}
+
+// --- An approved plan that changed before the build ---------------------------------
+//
+// The files the person approved are kept beside the approval (writeApprovedPlanCopy).
+// When the plan or its test instructions on disk no longer match them and the
+// build has not started, the person hears one line naming what changed and how
+// to go back; `restore` writes the approved files back, so the approval matches
+// again. Ticks are not a change: the comparison is over the approval content.
+
+/** Keep the approved files for this target and attempt; only bytes that hash to the approval are kept. */
+export function keepApprovedPlanCopy(
+  projectDir: string,
+  authority: CodeGenerationAuthority,
+  fingerprint: string,
+  questions: string,
+): void {
+  // The copy only serves the change line and the way back: a copy that cannot
+  // be kept never stands between the person and their approval.
+  try {
+    const plan = readFileSync(join(authority.stageDir, "code-generation-plan.md"), "utf-8");
+    const instructions = readFileSync(join(authority.stageDir, "unit-test-instructions.md"), "utf-8");
+    const read = readTestingContract(plan);
+    if (!("contract" in read)) return;
+    if (approvalFingerprint(plan, instructions, read.contract.contract_sha256, authority) !== fingerprint) return;
+    writeApprovedPlanCopy(projectDir, authority, { version: 1, fingerprint, plan, instructions, questions });
+  } catch {
+    // Nothing to name later; the approval stands.
+  }
+}
+
+// The way back the change line offers. When the edited plan is built on, the
+// line asks; when it is asked about again, the plan question follows the line,
+// so the way back is offered beside that question instead of asking a second
+// one. Their reply is the agent's to read; restore needs their word.
+const APPROVED_PLAN_UNDO_QUESTION = "Do you want me to go back to the plan you approved?";
+const APPROVED_PLAN_UNDO_OFFER = "I can also go back to the plan you approved.";
+// Once the build has started there is nothing to go back to before it: the
+// code is being written from the plan as it is now. So the line says that and
+// offers the thing that is still true, building the approved plan instead.
+const APPROVED_PLAN_REBUILD_QUESTION =
+  "I am building it as it is now. Do you want me to build the plan you approved instead?";
+const APPROVED_PLAN_REBUILD_OFFER = "I can also build the plan you approved instead.";
+
+function quotedStep(text: string): string {
+  return `"${text.length > 80 ? `${text.slice(0, 77).trimEnd()}...` : text}"`;
+}
+
+/** What changed between the approved plan's steps and the plan's steps now, in the person's words. */
+function changedSteps(before: string[], after: string[]): string {
+  const at = Array.from({ length: Math.max(before.length, after.length) }, (_, index) => index)
+    .find((index) => before[index] !== after[index]);
+  if (at === undefined) return "the plan's text changed";
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((text, index) => text === b[index]);
+  if (after.length === before.length + 1 && same(after.slice(at + 1), before.slice(at))) {
+    return `step ${at + 1} ${quotedStep(after[at])} was added`;
+  }
+  if (before.length === after.length + 1 && same(before.slice(at + 1), after.slice(at))) {
+    return `step ${at + 1} ${quotedStep(before[at])} was removed`;
+  }
+  const what = at < after.length && at < before.length
+    ? `step ${at + 1} now says ${quotedStep(after[at])} instead of ${quotedStep(before[at])}`
+    : at < after.length
+      ? `step ${at + 1} ${quotedStep(after[at])} was added`
+      : `step ${at + 1} ${quotedStep(before[at])} was removed`;
+  const others = Array.from({ length: Math.max(before.length, after.length) }, (_, index) => index)
+    .filter((index) => index > at && before[index] !== after[index]).length;
+  return others > 0 ? `${what}, and ${others} more ${others === 1 ? "step" : "steps"} changed` : what;
+}
+
+export function approvedPlanChangeText(
+  copy: ApprovedPlanCopy,
+  plan: string,
+  instructions: string,
+  planAsked = false,
+  built = false,
+): string | null {
+  const planChanged = projectPlanApprovalContent(plan) !== projectPlanApprovalContent(copy.plan);
+  const lf = (text: string) => text.replace(/\r\n/g, "\n");
+  const instructionsChanged = lf(instructions) !== lf(copy.instructions);
+  if (!planChanged && !instructionsChanged) return null;
+  const wayBack = built
+    ? planAsked ? APPROVED_PLAN_REBUILD_OFFER : APPROVED_PLAN_REBUILD_QUESTION
+    : planAsked ? APPROVED_PLAN_UNDO_OFFER : APPROVED_PLAN_UNDO_QUESTION;
+  const when = built ? "after the build started" : "before the build";
+  if (!planChanged) return `Your approved test instructions changed ${when}. ${wayBack}`;
+  const what = changedSteps(planSteps(copy.plan).map((step) => step.text), planSteps(plan).map((step) => step.text));
+  return `Your approved plan changed ${when}: ${what}${instructionsChanged ? ", and the test instructions changed too" : ""}. ` +
+    wayBack;
+}
+
+/**
+ * The approved files for this target and attempt, with whether its build has
+ * started. Both states are returned: before the build the person can go back
+ * to the plan they approved, and once it has started they can have that plan
+ * built instead. Reading only the unbuilt state left the offer unanswerable,
+ * because generation moves the receipt to `generation` in the same turn the
+ * question is asked (#2084 F1).
+ */
+function approvedCopyForAttempt(
+  projectDir: string,
+  authority: CodeGenerationAuthority,
+): { copy: ApprovedPlanCopy; built: boolean } | null {
+  const copy = readApprovedPlanCopy(projectDir, authority);
+  if (copy === null) return null;
+  const receipt = readPlanApprovalReceipt(projectDir, {
+    targetId: authority.targetId, runFloor: authority.runFloor, fingerprint: copy.fingerprint,
+  });
+  if (receipt?.choice !== "Approve Plan") return null;
+  return { copy, built: receipt.status === "generation" };
+}
+
+/**
+ * The one line the person hears when the plan they approved changed, or null
+ * when it did not (or nothing was approved in this attempt). Before the build
+ * it offers to go back to that plan; once the build has started it says the
+ * build is going ahead and offers to build the approved plan instead. With
+ * `planAsked`, the plan question follows the line.
+ *
+ * `afterBuild: false` keeps only the before-the-build line. The lowered
+ * plan-approval fence's own account uses it: there the person is owed the
+ * stand-aside line, and a fence that is off asks nothing new.
+ */
+export function approvedPlanChangeLine(
+  projectDir: string,
+  target: CodeGenerationTarget,
+  issued?: CodeGenerationIssuance,
+  planAsked = false,
+  afterBuild = true,
+): string | null {
+  try {
+    const authority = resolveCodeGenerationAuthority(projectDir, target, issued);
+    const approved = approvedCopyForAttempt(projectDir, authority);
+    if (approved === null || (approved.built && !afterBuild)) return null;
+    return approvedPlanChangeText(
+      approved.copy,
+      readFileSync(join(authority.stageDir, "code-generation-plan.md"), "utf-8"),
+      readFileSync(join(authority.stageDir, "unit-test-instructions.md"), "utf-8"),
+      planAsked,
+      approved.built,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write the approved plan, test instructions and answer back: the person said
+ * to go back to the plan they approved. Their word since their last decision
+ * stands behind it: the agent going back on its own would undo an edit that
+ * may be the person's.
+ */
+export function restoreApprovedPlan(projectDir: string, target: CodeGenerationTarget): string {
+  if (!personSpokeSinceGate(projectDir, { requests: true })) {
+    throw new Error(
+      "The person has not said to go back to the plan they approved. Ask them \"" + APPROVED_PLAN_UNDO_QUESTION +
+        "\" and run this again only after they say yes.",
+    );
+  }
+  const authority = resolveCodeGenerationAuthority(projectDir, target);
+  const copy = readApprovedPlanCopy(projectDir, authority);
+  const receipt = copy === null ? null : readPlanApprovalReceipt(projectDir, {
+    targetId: authority.targetId, runFloor: authority.runFloor, fingerprint: copy.fingerprint,
+  });
+  if (copy === null || receipt?.choice !== "Approve Plan") {
+    throw new Error(
+      `There is no approved plan to go back to for ${authority.unit === null ? "this code" : authority.unit}. ` +
+        "Show the person the plan as it is now.",
+    );
+  }
+  // Once the build has started the code on disk came from the plan being
+  // replaced, so going back means building that step again. The line says so,
+  // and the `next` after this restore issues that build.
+  const built = receipt.status === "generation";
+  withActiveDirectiveLock(projectDir, () => {
+    for (const [name, content] of [
+      ["code-generation-plan.md", copy.plan],
+      ["unit-test-instructions.md", copy.instructions],
+      ["code-generation-questions.md", copy.questions],
+    ] as const) {
+      writeRecordFileNoFollow(projectDir, relative(projectDir, join(authority.stageDir, name)), content);
+    }
+  });
+  return built
+    ? "Back to the plan you approved. I am building it again from that plan."
+    : "Back to the plan you approved.";
+}
+
+// --- Picking up an interrupted build ----------------------------------------------
+//
+// The worker ticks the plan file as it finishes each step, but the brief hands
+// it the approved plan, where every step reads unticked. So a build cut off part
+// way (a provider error, the editor closed, a crash before the report) was run
+// again from step 1 by the next worker. When the brief is for a build that
+// already started on the plan as it is now, the plan file's ticks are that
+// build's progress, and the brief says so: which steps are ticked,
+// which files they name are not in the project, and the step to continue at.
+// Whether a named file that is not there means the step must be redone is the
+// worker's call: a step can name a file it says not to add. The person hears
+// one line saying only what is certain: what is done and where it picks up.
+//
+// A worker that built steps without ticking them leaves no ticks. Then the
+// files the steps name are the record: the unbroken run of steps from step 1
+// whose named files all changed since the build started is where the build got
+// to, and it picks up at the first step that breaks that run. When that run is
+// empty, because no step names a file the engine can check or the first one's
+// files did not change, the brief and the line say what is still certain: the
+// build wrote code, the plan marks none of its steps, and the finished ones are
+// the worker's to tick. Saying nothing re-emitted the starting line as if the
+// build had not run, which left the agent with no step to take.
+//
+// "Started on the plan as it is now" is the receipt the questions file names,
+// at status `generation`, when the plan and instructions on disk are the
+// content the build started on. Its key binds the target, the stage attempt
+// (the run floor, which a Redo or a rejected gate moves) and the fingerprint of
+// the approved content, and every new approval writes a fresh receipt at status
+// `approved`. The content a build starts on is the approved content, or, when a
+// lowered fence builds a plan edited after its approval, the edited content,
+// which generation start keeps on the receipt (`startedFingerprint`). So a new
+// attempt, a re-approval, and a plan edited after the build started all start
+// the steps fresh, and a build started on an edited plan picks up like any
+// other. And when a build starts fresh (generation
+// start moves a receipt from `approved` to `generation`), the engine clears the
+// plan file's ticks, so ticks left from before a Redo, a rejected gate, or a
+// re-approval never count as this build's progress. A resume finds the receipt
+// already at `generation` and clears nothing. A swarm keeps its own
+// continuation rule: its batches run under an invoke-swarm directive and its
+// worktrees hold delegated receipts, and neither is read or cleared here.
+//
+// This is a hint for the worker and a line for the person, never evidence: no
+// gate, review, or receipt reads it, and ticks stay outside the fingerprint.
+//
+// The engine checks only the files a step names in code spans that read as
+// paths (`src/auth/login.ts`, `src/generated/`, `package.json`). An identifier,
+// a command, a route, or a glob is not a file it can check, so the brief also
+// asks the worker to check the files of every ticked step it skips.
+
+export interface PlanStep {
+  /** The step's own line, without its list marker and task box. */
+  text: string;
+  ticked: boolean;
+  /** Paths the step (its line and the lines indented under it) names in code spans. */
+  paths: string[];
+  /** The "Step N" heading the step sits under, when the plan groups its steps under such headings. */
+  heading?: string;
+}
+
+export interface CodeGenerationResume {
+  steps: PlanStep[];
+  /** 1-based numbers of the steps done: ticked, or (with none ticked) whose named files were written. */
+  ticked: number[];
+  /** How the done steps are known: the plan file's ticks, or the files the steps
+   *  name. With `unmarked` neither says: the build wrote code, the plan ticks
+   *  nothing, and no step names a file the engine can check, so which steps are
+   *  done is the worker's to mark and `ticked` is empty. */
+  from: "ticks" | "files" | "unmarked";
+  /** Done steps naming files that are not in the project: a fact for the worker to judge. */
+  missing: Array<{ step: number; paths: string[] }>;
+  /** The first step not done, or null when every step is done. */
+  next: number | null;
+}
+
+const PLAN_TASK_LINE_RE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX-])\](?=[ \t]|$)/;
+const PLAN_HEADING_RE = /^ {0,3}#{1,6}[ \t]+(.*)$/;
+const PLAN_STEP_HEADING_RE = /^[*_]{0,2}step[ \t]+(\d+)\b/i;
+// A bare file name the engine treats as a path: a common source or configuration
+// extension. With a directory in it, any extension (or a trailing slash) will do.
+const NAMED_FILE_RE =
+  /^[\w.-]+\.(?:[cm]?[jt]sx?|json|ya?ml|toml|md|py|java|kts?|go|rs|rb|cs|php|swift|sql|sh|ps1|html|css|scss|vue|svelte|tf|xml|gradle|lock)$/i;
+
+function namedPaths(text: string): string[] {
+  const paths: string[] = [];
+  for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
+    const path = span.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!/^[\w.@/-]+$/.test(path) || path.startsWith("/") || path.split("/").includes("..")) continue;
+    const named = path.includes("/")
+      ? path.endsWith("/") || /\.[A-Za-z]\w*$/.test(path.slice(path.lastIndexOf("/") + 1))
+      : NAMED_FILE_RE.test(path);
+    if (named) paths.push(path);
+  }
+  return paths;
+}
+
+/**
+ * The plan's steps in order: each task line outside fences and comments that is
+ * not indented under another step. A nested task, and any other line indented
+ * under a step, belongs to that step.
+ */
+export function planSteps(plan: string): PlanStep[] {
+  const body = contentBeforeTerminalReviewAppendix(plan.replace(/^\uFEFF/, ""));
+  const steps: PlanStep[] = [];
+  let open = -1;
+  let heading: string | undefined;
+  for (const line of visibleMarkdownLines(body, { preserveIndentedCode: true })) {
+    if (line.trim().length === 0) continue;
+    const indent = (/^[ \t]*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
+    if (open >= 0 && indent > open) {
+      steps[steps.length - 1].paths.push(...namedPaths(line));
+      continue;
+    }
+    const title = PLAN_HEADING_RE.exec(line);
+    if (title) {
+      // A "## Step 3: Tests" heading groups the tasks under it; any other
+      // heading ends the group.
+      const number = PLAN_STEP_HEADING_RE.exec(title[1])?.[1];
+      heading = number === undefined ? undefined : `Step ${number}`;
+      open = -1;
+      continue;
+    }
+    const task = PLAN_TASK_LINE_RE.exec(line);
+    open = task ? indent : -1;
+    if (!task) continue;
+    const text = line.slice(task[0].length).trim();
+    steps.push({
+      text,
+      ticked: task[1] === "x" || task[1] === "X",
+      paths: namedPaths(text),
+      ...(heading !== undefined ? { heading } : {}),
+    });
+  }
+  return steps;
+}
+
+/**
+ * The "Step N" headings of a plan whose every task sits under one and that
+ * has fewer headings than tasks, in order; null otherwise. The person reads
+ * those headings as the plan's steps, so the lines name tasks within them.
+ */
+function stepHeadings(steps: PlanStep[]): string[] | null {
+  if (steps.length === 0 || steps.some((step) => step.heading === undefined)) return null;
+  const headings = [...new Set(steps.map((step) => step.heading as string))];
+  return headings.length < steps.length ? headings : null;
+}
+
+/**
+ * Where an interrupted build of this target stands, or null when there is
+ * nothing to pick up: the build has not started on the plan and instructions as
+ * they are now, the active directive is a swarm batch, or nothing is ticked.
+ * `content` is their fingerprint when the caller has already taken it.
+ */
+export function codeGenerationResume(
+  projectDir: string,
+  target: CodeGenerationTarget,
+  known: { plan?: string; content?: string; issued?: CodeGenerationIssuance } = {},
+): CodeGenerationResume | null {
+  try {
+    const state = readFileSync(stateFilePath(projectDir), "utf-8");
+    // While `next` issues a run-stage, that directive, not the one on disk
+    // (a pause, an error, a question), says which build this is.
+    const kind = known.issued?.kind ?? readActiveDirectiveMarker(projectDir, state)?.kind;
+    if (kind === "invoke-swarm") return null;
+    const authority = resolveCodeGenerationAuthority(projectDir, target, known.issued);
+    const questionsPath = join(authority.stageDir, "code-generation-questions.md");
+    const fingerprint = existsSync(questionsPath)
+      ? questionsFileApprovalFingerprint(readFileSync(questionsPath, "utf-8")) : null;
+    const receipt = fingerprint
+      ? readPlanApprovalReceipt(projectDir, { targetId: authority.targetId, runFloor: authority.runFloor, fingerprint })
+      : null;
+    if (receipt?.status !== "generation" || receipt.delegation !== undefined) return null;
+    const plan = known.plan ?? readFileSync(join(authority.stageDir, "code-generation-plan.md"), "utf-8");
+    const content = known.content ?? buildContentFingerprint(
+      plan, readFileSync(join(authority.stageDir, "unit-test-instructions.md"), "utf-8"), authority,
+    );
+    if (content !== (receipt.startedFingerprint ?? fingerprint)) return null;
+    const steps = planSteps(plan);
+    let ticked = steps.flatMap((step, index) => step.ticked ? [index + 1] : []);
+    let next: number | null = steps.findIndex((step) => !step.ticked) + 1 || null;
+    let from: CodeGenerationResume["from"] = "ticks";
+    if (ticked.length === 0) {
+      const run = stepsWithWrittenFiles(projectDir, receipt.certifiedSourceSha256, steps);
+      // Nothing changed since the build started: it has not got anywhere, so
+      // there is nothing to pick up and the build starts as it always did.
+      if (!run.changed) return null;
+      if (run.written === 0) {
+        // The build wrote code and nothing says which steps are done: no tick,
+        // and no step naming a file the engine can check (or the first step's
+        // files did not change). Which steps are done is the worker's to mark,
+        // so the engine says only that none is marked.
+        if (steps.length === 0) return null;
+        next = 1;
+        from = "unmarked";
+      } else {
+        ticked = Array.from({ length: run.written }, (_, index) => index + 1);
+        next = run.written < steps.length ? run.written + 1 : null;
+        from = "files";
+      }
+    }
+    // A multi-repo intent's plan may name paths inside a repository, and a step
+    // may name one of this stage's own record files. A bare file name (no
+    // folder) is in the project when a file of that name is anywhere in it.
+    const roots = [projectDir, ...intentRepos(projectDir).map((repo) => join(projectDir, repo)), authority.stageDir];
+    let names: Set<string> | null = null;
+    const anywhere = (name: string): boolean => {
+      names ??= new Set(renderSourcePathKeys(workspaceSourceState(projectDir)?.listing.keys() ?? []).map((path) => basename(path)));
+      return names.has(name);
+    };
+    const present = (path: string): boolean =>
+      roots.some((root) => existsSync(join(root, path))) || (!path.includes("/") && anywhere(path));
+    const missing = ticked.flatMap((step) => {
+      const paths = steps[step - 1].paths.filter((path) => !present(path));
+      return paths.length > 0 ? [{ step, paths }] : [];
+    });
+    return { steps, ticked, from, missing, next };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The fingerprint of a plan and its test instructions over the testing contract
+ * the plan embeds: the content a build is on, approved or not. Null when either
+ * is empty or the plan embeds no contract.
+ */
+function buildContentFingerprint(plan: string, instructions: string, authority: CodeGenerationAuthority): string | null {
+  const contract = plan.trim().length > 0 ? parseTestingContract(plan)?.contract_sha256 : undefined;
+  return contract && instructions.trim().length > 0 ? approvalFingerprint(plan, instructions, contract, authority) : null;
+}
+
+/**
+ * With no step ticked: the unbroken run of steps from step 1 whose named files
+ * all changed since the build started (the source its receipt certified at
+ * generation start), and whether anything changed since then at all. The run
+ * stops at the first step that names no file or whose files did not all change:
+ * a later step naming a file an earlier one touched (package.json, a README)
+ * says nothing about the steps between. `written` is 0 when that run is empty,
+ * which a plan naming no checkable file always gives; `changed` is false when
+ * nothing changed or the start's file listing was not kept, so the build has not
+ * got anywhere to pick up. A bare file name matches a changed file of that name
+ * in any folder.
+ */
+function stepsWithWrittenFiles(
+  projectDir: string,
+  startedSource: string,
+  steps: PlanStep[],
+): { written: number; changed: boolean } {
+  const current = workspaceSourceState(projectDir);
+  const changed = workspaceSourceChangedPaths(projectDir, CODE_GENERATION_STAGE, startedSource, current);
+  if (changed === null || changed.length === 0) return { written: 0, changed: false };
+  const names = new Set(changed.map((path) => basename(path)));
+  const wrote = (path: string): boolean => path.endsWith("/")
+    ? changed.some((file) => file.startsWith(path) || file.includes(`/${path}`))
+    : path.includes("/")
+      ? changed.some((file) => file === path || file.endsWith(`/${path}`))
+      : names.has(path);
+  let written = 0;
+  while (written < steps.length && steps[written].paths.length > 0 && steps[written].paths.every(wrote)) written++;
+  return { written, changed: true };
+}
+
+/**
+ * The plan with every task marker the approval projection resets (`[x]`, `[X]`,
+ * `[-]` on a step outside fences and comments, before a terminal review
+ * appendix) set back to `[ ]`, and every other byte as it was. Returns the plan
+ * unchanged unless its approval projection is provably the same afterwards, so
+ * clearing ticks can never change what was approved.
+ */
+export function resetPlanTaskMarkers(plan: string): string {
+  const bom = plan.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const text = plan.slice(bom.length);
+  const body = contentBeforeTerminalReviewAppendix(text);
+  const visible = visibleMarkdownLines(body, { preserveIndentedCode: true });
+  // Lines at even indices, their own line endings between them.
+  const parts = body.split(/(\r\n|\r|\n)/);
+  visible.forEach((line, index) => {
+    if (PLAN_TASK_MARKER_RE.test(line) && PLAN_TASK_MARKER_RE.test(parts[index * 2] ?? "")) {
+      parts[index * 2] = parts[index * 2].replace(PLAN_TASK_MARKER_RE, "$1[ ]");
+    }
+  });
+  const reset = `${bom}${parts.join("")}${text.slice(body.length)}`;
+  return projectPlanApprovalContent(reset) === projectPlanApprovalContent(plan) ? reset : plan;
+}
+
+function underSwarmDirective(projectDir: string): boolean {
+  try {
+    const state = readFileSync(stateFilePath(projectDir), "utf-8");
+    return readActiveDirectiveMarker(projectDir, state)?.kind === "invoke-swarm";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clear a plan file's old ticks before a fresh build is marked started, so a
+ * crash at any point leaves either no start or no stale ticks. Throws when the
+ * plan has ticks and they cannot be cleared: the start then fails and is
+ * retried, instead of resuming steps the person asked to redo. The write goes
+ * through no symlinked folder under the project. A plan with no ticks is left
+ * alone and never fails the start.
+ */
+export function clearPlanFileTicks(projectDir: string, stageDir: string): void {
+  const path = join(stageDir, "code-generation-plan.md");
+  if (!existsSync(path)) return;
+  const raw = readRegularFileNoFollowOrThrow(path, "code-generation-plan.md");
+  const plan = raw.toString("utf-8");
+  const roundTrips = Buffer.from(plan, "utf-8").equals(raw);
+  const reset = roundTrips ? resetPlanTaskMarkers(plan) : plan;
+  if (reset !== plan) {
+    writeRecordFileNoFollow(projectDir, relative(projectDir, path), reset);
+    return;
+  }
+  if (planSteps(plan).some((step) => step.ticked)) {
+    throw new Error(
+      "The old step ticks in code-generation-plan.md could not be cleared for this fresh build. " +
+        "Untick its steps, or retry the step.",
+    );
+  }
+}
+
+/** Step numbers as the person reads them: "1-4", "1-2, 4". */
+function stepRanges(numbers: number[]): string {
+  const ranges: string[] = [];
+  for (let start = 0; start < numbers.length;) {
+    let end = start;
+    while (end + 1 < numbers.length && numbers[end + 1] === numbers[end] + 1) end++;
+    ranges.push(end > start ? `${numbers[start]}-${numbers[end]}` : `${numbers[start]}`);
+    start = end + 1;
+  }
+  return ranges.join(", ");
+}
+
+// Before the approved plan, so the worker reads where it stands first. The
+// approved plan below it is unchanged.
+function progressSection(resume: CodeGenerationResume): string {
+  const total = resume.steps.length;
+  const lines = ["", "## Progress before the interruption", ""];
+  const unticked = "the approved plan below shows none ticked, because ticks are not part of the approval";
+  // The build wrote code and marked nothing: no step is claimed done, so there
+  // is no file to check for one and no step to continue at that the engine can
+  // name. The worker reads the plan against the project and marks what it did.
+  if (resume.from === "unmarked") {
+    lines.push(
+      `This plan's build already wrote code, and the plan file ticks none of its ${total} steps (${unticked}). ` +
+        "Check each step against the files in the project, tick the box of each one that is done, " +
+        "and carry on from the first that is not.",
+      "",
+    );
+    return `${lines.join("\n")}\n`;
+  }
+  if (resume.from === "files") {
+    lines.push(
+      `This plan's build stopped part way. The plan file ticks none of its ${total} steps, but the files ` +
+        `${resume.next === null ? "every step names" : `steps ${stepRanges(resume.ticked)} name`} changed since the build started:`,
+      "",
+      ...resume.ticked.map((step) => `${step}. ${resume.steps[step - 1].text}`),
+      "",
+      "Check each of those steps and tick the box of each one that is done.",
+    );
+  } else if (resume.next === null) {
+    lines.push(`This plan's build stopped part way. All ${total} steps are ticked in the plan file (${unticked}).`, "");
+  } else {
+    lines.push(
+      `This plan's build stopped part way. The plan file ticks ${resume.ticked.length} of its ${total} steps (${unticked}):`,
+      "",
+      ...resume.ticked.map((step) => `${step}. ${resume.steps[step - 1].text}`),
+      "",
+    );
+  }
+  // The plan runs in order: a done step before the resume point is looked at
+  // first, one after it when the worker reaches it. A named file that is not in
+  // the project is a fact; the worker reads the step and decides.
+  const names = (paths: string[]): string =>
+    `names ${paths.map((path) => `\`${path}\``).join(", ")}, which ${paths.length === 1 ? "is" : "are"} not in the project`;
+  const it = (paths: string[]): string => paths.length === 1 ? "that file" : "those files";
+  const before = resume.missing.filter(({ step }) => resume.next === null || step < resume.next);
+  const after = resume.missing.filter(({ step }) => resume.next !== null && step > resume.next);
+  for (const { step, paths } of before) {
+    lines.push(`Step ${step} ${names(paths)}: redo step ${step} first if it should have made ${it(paths)}.`);
+  }
+  if (resume.next !== null) {
+    lines.push(
+      `${before.length > 0 ? "Then continue" : "Continue"} at step ${resume.next} of ${total}: ` +
+        `"${resume.steps[resume.next - 1].text}".`,
+    );
+  }
+  for (const { step, paths } of after) {
+    lines.push(`Step ${step} is ticked and ${names(paths)}: when you reach it, redo it if it should have made ${it(paths)}.`);
+  }
+  lines.push(
+    "Before you skip any other ticked step, check that the files it names exist; redo any ticked step whose files are missing." +
+      (resume.next === null ? " Nothing else in the plan is left to build." : ""),
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * The one line the person hears when an interrupted build is picked up, or null
+ * when there is nothing to pick up. Says only what is certain: where it picks
+ * up and what is done. Whether a step is redone is the worker's call, said by
+ * the agent when it redoes one.
+ */
+export function codeGenerationResumeNarration(
+  projectDir: string,
+  unit: string | null,
+  issued?: CodeGenerationIssuance,
+): string | null {
+  const resume = codeGenerationResume(projectDir, { unit }, issued ? { issued } : {});
+  if (resume === null) return null;
+  const whose = unit === null ? "the code" : `${unit}'s code`;
+  const total = resume.steps.length;
+  const written = resume.from === "files";
+  // A plan grouped under "Step N" headings counts its tasks, and names the
+  // heading the next one sits under, so every number matches the plan file.
+  const grouped = stepHeadings(resume.steps) !== null;
+  const item = grouped ? "task" : "step";
+  if (resume.from === "unmarked") {
+    return `Picking up ${whose}: the plan marks none of its ${total} ${item}s done, checking what is built.`;
+  }
+  if (resume.next === null) {
+    return `Picking up ${whose}: all ${total} ${item}s ${written ? "wrote their files, checking them" : "are done, checking their files"}.`;
+  }
+  const where = grouped ? `, in ${resume.steps[resume.next - 1].heading}` : "";
+  const done = `${grouped ? "tasks " : ""}${stepRanges(resume.ticked)} ${written ? "wrote their files" : "done"}`;
+  return `Picking up ${whose} at ${item} ${resume.next} of ${total}${where} (${done}).`;
+}
+
+/**
+ * The line the person hears as an approved build starts, counted from the plan
+ * file the way the pick-up line counts it, or null when the plan has no steps.
+ */
+export function codeGenerationStartNarration(projectDir: string, unit: string | null): string | null {
+  try {
+    const steps = planSteps(readFileSync(join(codeGenerationRecordDir(projectDir, unit), "code-generation-plan.md"), "utf-8"));
+    if (steps.length === 0) return null;
+    const headings = stepHeadings(steps);
+    const count = headings !== null
+      ? `the ${steps.length} tasks in ${headings.length} plan steps`
+      : `${steps.length} plan ${steps.length === 1 ? "step" : "steps"}`;
+    return `Generating ${unit === null ? "code" : `${unit}'s code`} for ${count}. ` +
+      "This may take several minutes depending on project complexity. I'll show a summary when complete.";
+  } catch {
+    return null;
+  }
 }
 
 function isPlanApprovalLabel(value: string): boolean {
@@ -1384,48 +2342,82 @@ function latestPlanApproval(body: string): {
   let latestAnswerLine: number | null = null;
   let latestFingerprint: string | null = null;
   let latestPlannedSource: string | null = null;
+  // The heading depth that opened the section. A section runs until a heading
+  // at the same depth or shallower, which is how a Markdown section ends;
+  // a deeper heading is a subsection of it. Closing on ANY heading let a
+  // sub-heading written inside the section hide the [Answer] and
+  // [Approval Fingerprint] below it, and the resulting null fingerprint was
+  // then reported as a fingerprint mismatch.
+  let planApprovalDepth = 0;
+  // True once a deeper heading has opened a subsection of the section. Tags
+  // read from there FILL an empty slot but never replace a value the section
+  // already carried: a heading nested under the section could also be a
+  // malformed next question, and letting its answer overwrite a pending
+  // Plan Approval would turn an unanswered gate into an approval.
+  let inSubsection = false;
+
+  const openPlanApproval = (depth: number): void => {
+    inPlanApproval = true;
+    planApprovalDepth = depth;
+    inSubsection = false;
+    awaitingNumberedQuestionText = false;
+    foundPlanApproval = true;
+    latestAnswer = null;
+    latestAnswerLine = null;
+    latestFingerprint = null;
+    latestPlannedSource = null;
+  };
 
   const visible = visibleMarkdownLines(body);
   for (let index = 0; index < visible.length; index++) {
     const line = visible[index];
     const heading = line.match(MARKDOWN_HEADING_RE);
     if (heading) {
+      const depth = heading[1].length;
       const headingText = heading[2].trim();
-      inPlanApproval = isPlanApprovalLabel(
-        headingText.replace(QUESTION_PREFIX_RE, ""),
-      );
-      awaitingNumberedQuestionText =
-        !inPlanApproval && NUMBERED_QUESTION_HEADING_RE.test(headingText);
-      if (inPlanApproval) {
-        foundPlanApproval = true;
-        latestAnswer = null;
-        latestAnswerLine = null;
-        latestFingerprint = null;
-        latestPlannedSource = null;
+      if (isPlanApprovalLabel(headingText.replace(QUESTION_PREFIX_RE, ""))) {
+        openPlanApproval(depth);
+        continue;
       }
+      if (
+        inPlanApproval &&
+        depth > planApprovalDepth &&
+        // A numbered heading is the next question, however deeply it was
+        // nested, so it ends the section rather than opening a subsection.
+        !QUESTION_PREFIX_RE.test(headingText) &&
+        !NUMBERED_QUESTION_HEADING_RE.test(headingText)
+      ) {
+        // A prose subsection of the open Plan Approval section: its body still
+        // belongs to that section, but only to fill tags the section lacks.
+        inSubsection = true;
+        awaitingNumberedQuestionText = false;
+        continue;
+      }
+      inPlanApproval = false;
+      awaitingNumberedQuestionText = NUMBERED_QUESTION_HEADING_RE.test(headingText);
+      if (awaitingNumberedQuestionText) planApprovalDepth = depth;
       continue;
     }
     if (awaitingNumberedQuestionText && line.trim().length > 0) {
       awaitingNumberedQuestionText = false;
-      inPlanApproval = isPlanApprovalLabel(line);
-      if (inPlanApproval) {
-        foundPlanApproval = true;
-        latestAnswer = null;
-        latestAnswerLine = null;
-        latestFingerprint = null;
-        latestPlannedSource = null;
-      }
+      // The numbered form puts the label on the line after the heading, so the
+      // section it opens has that heading's depth.
+      if (isPlanApprovalLabel(line)) openPlanApproval(planApprovalDepth);
     }
     if (!inPlanApproval) continue;
     const answer = line.match(ANSWER_TAG_RE);
-    if (answer) {
+    if (answer && !(inSubsection && latestAnswer !== null)) {
       latestAnswer = answer[1].trim();
       latestAnswerLine = index;
     }
     const fingerprint = line.match(FINGERPRINT_TAG_RE);
-    if (fingerprint) latestFingerprint = fingerprint[1] ?? null;
+    if (fingerprint && !(inSubsection && latestFingerprint !== null)) {
+      latestFingerprint = fingerprint[1] ?? null;
+    }
     const plannedSource = line.match(PLANNED_SOURCE_TAG_RE);
-    if (plannedSource) latestPlannedSource = plannedSource[1] ?? null;
+    if (plannedSource && !(inSubsection && latestPlannedSource !== null)) {
+      latestPlannedSource = plannedSource[1] ?? null;
+    }
   }
   return {
     found: foundPlanApproval,
@@ -1462,6 +2454,49 @@ export function questionsFilePlannedSource(body: string): string | null {
   return latestPlanApproval(body).plannedSource;
 }
 
+/**
+ * The questions-file section the fingerprint tags must sit in, ready to paste.
+ * The heading is the label `Plan Approval`, never the question: the decision's
+ * `--decision` text is what the human is asked, and a heading carrying it is
+ * not read as Plan Approval at all.
+ */
+export function planApprovalSectionSkeleton(
+  fingerprint = "sha256:v3:<hex>",
+  plannedSource = "<hex or the word unbindable>",
+): string {
+  return [
+    "## Plan Approval",
+    "",
+    `[Approval Fingerprint]: ${fingerprint}`,
+    `[Planned Source]: ${plannedSource}`,
+    "",
+    "- \"Approve Plan\": proceed to code generation",
+    "- \"Request Changes\": revise the plan",
+    "",
+    "[Answer]:",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Why no fingerprint was read from the questions file. A tag counts only under
+ * a heading whose text is exactly "Plan Approval", so a section titled with the
+ * question reads as no fingerprint at all; name the heading rather than report
+ * a mismatch against a value that was never read.
+ */
+function missingPlanApprovalFingerprintReason(questions: string): string {
+  if (!latestPlanApproval(questions).found) {
+    return "code-generation-questions.md has no Plan Approval section, so no [Approval Fingerprint]: tag is read from it. " +
+      "The tags count only under a heading whose text is exactly `Plan Approval` (`## Plan Approval`; " +
+      "`## Q1: Plan Approval` also works). The --decision text is the question asked, not the heading. " +
+      "Retitle the section `## Plan Approval`, keep both tag lines the fingerprint command printed directly under it, " +
+      "then re-run the decision command and re-present the plan.";
+  }
+  return "the Plan Approval section in code-generation-questions.md has no well-formed [Approval Fingerprint]: line " +
+    "before the next heading at the same or a higher level. Re-run the fingerprint command, write both lines it prints directly under the " +
+    "`## Plan Approval` heading, then re-run the decision command and re-present the plan.";
+}
+
 export function promptTestingContractMarkers(text: string): string[] {
   const hashes = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
@@ -1487,14 +2522,138 @@ export function codeGenerationTargetId(target: CodeGenerationTarget): string {
 export function resolveCodeGenerationAuthority(
   projectDir: string,
   requestedTarget: CodeGenerationTarget,
+  issued?: CodeGenerationIssuance,
 ): CodeGenerationAuthority {
-  return codeGenerationAuthority(projectDir, requestedTarget);
+  return codeGenerationAuthority(projectDir, requestedTarget, undefined, issued);
+}
+
+// The Code Generation directive the active one is, or stands in for.
+function activeCodeGenerationDirective(marker: ActiveDirectiveMarker): CodeGenerationIssuance {
+  if (marker.stage !== "code-generation") {
+    throw new Error(
+      `Code Generation approval authority does not match active directive stage "${marker.stage}"`,
+    );
+  }
+  // While the engine is asking for Plan Approval, the question is the active
+  // directive. It names the same targets the run-stage (one Unit, or none) or
+  // invoke-swarm (a group) it stands in for, so it carries the same authority.
+  const planApprovalAsk = marker.kind === "ask" && marker.ask_type === PLAN_APPROVAL_ASK_TYPE;
+  // A run-stage whose rules do not fit one message is issued as load-steering
+  // parts first, on a marker naming the same stage and Unit. Each part is that
+  // run-stage on its way, so an approval never depends on how many parts the
+  // rules needed.
+  const runStage = marker.kind === "run-stage" || marker.kind === "load-steering";
+  if (!runStage && marker.kind !== "invoke-swarm" && !planApprovalAsk) {
+    throw new Error(
+      `Code Generation approval authority requires a run-stage or invoke-swarm directive, got "${marker.kind}"`,
+    );
+  }
+  return runStage || (planApprovalAsk && (marker.unit !== undefined || !marker.units?.length))
+    ? { kind: "run-stage", ...(marker.unit !== undefined ? { unit: marker.unit } : {}) }
+    : { kind: "invoke-swarm", units: marker.units ?? [] };
+}
+
+/**
+ * The Code Generation directive this marker is, or stands in for; null when it
+ * names no target an approval binds to. With `setAside`, a marker that no
+ * longer names one (a step set aside since it was issued keeps its stage and
+ * the Unit or Units it named) is read the same way a Plan Approval question
+ * is: its Unit, else its group, else the zero-Unit stage-level work.
+ */
+export function codeGenerationIssuance(
+  marker: ActiveDirectiveMarker,
+  setAside = false,
+): CodeGenerationIssuance | null {
+  try {
+    return activeCodeGenerationDirective(marker);
+  } catch {
+    if (!setAside || marker.stage !== CODE_GENERATION_STAGE) return null;
+    if (marker.unit !== undefined) return { kind: "run-stage", unit: marker.unit };
+    return marker.units?.length ? { kind: "invoke-swarm", units: marker.units } : { kind: "run-stage" };
+  }
+}
+
+/**
+ * How every command AI-DLC names is to be run: as printed and alone. A `cd`, a
+ * pipe, or a second command around an admitted command makes the whole line a
+ * shell the plan-approval guard cannot read.
+ */
+export const AS_ITS_OWN_COMMAND =
+  "exactly as written, as a command of its own (no `cd` before it, no pipe or second command after it)";
+
+/**
+ * How every AI-DLC agent does file work and runs AI-DLC's commands. The one
+ * owner of the wording: the worker brief renders it, and the conductor
+ * persona, the subagent dispatch protocol, and the reviewer protocol carry it
+ * verbatim (t-agent-conduct). Inside the project the file tools run without a
+ * prompt on every harness; a shell write, or a compound shell line, can stop
+ * and ask the person. The rule is about the agent writing a file itself: a
+ * project command the plan calls for that writes files on its own still runs.
+ * Reads go through the shell only where that is the harness's one way to read
+ * (Codex), as one plain command.
+ */
+export const FILE_TOOLS_RULE =
+  "Write and edit files yourself with your file tools, never through the shell (no heredoc, no `echo`, " +
+  "`printf`, or `python3` writing a file, no `sed -i`, no `mkdir`; the file-write tool creates any " +
+  "missing folder). A command the person asks for, or one the plan names (a package install, a build, " +
+  "a scaffolder, a migration, a formatter, a code generator, even a `mkdir`), still runs as written. " +
+  "Every file you make on your own, a scratch file, a helper script, a command's output, stays inside the " +
+  "project (nothing in /tmp or any folder outside it), and a command's output is read from the tool result, " +
+  "never sent to a file; a file the person asks for, or one the plan names, goes where they say. " +
+  "Quote a pattern meant for the program, not the shell " +
+  "(`--include='*.ts'`), and never start an argument with `=`: zsh, the macOS default shell, stops on both. " +
+  "Read, list, and search (your own knowledge files included) with your file tools where you have them; where the shell " +
+  "is your only way to read, use one plain read command (no `cd` before it, no pipe or second command " +
+  `after it). Run every AI-DLC command ${AS_ITS_OWN_COMMAND}, keeping its path as written (never a full path): ` +
+  "a shell line can stop and ask the person to approve it.";
+
+// A rules part's receipt as the engine mints it: 8 base64url characters
+// (`steeringReceipt` in aidlc-orchestrate.ts).
+const PART_RECEIPT_RE = /^[A-Za-z0-9_-]{8}$/;
+
+/**
+ * Why nothing is built yet while Code Generation's rules are still arriving.
+ * A rules part carries the approval of the run-stage it delivers, but that
+ * run-stage, which says how to build, has not reached the agent: the worker
+ * brief, generation start, and a worker dispatch wait for it. Names the exact
+ * command that fetches the next part, and the fresh `next` that starts the
+ * parts over for a caller (another chat, a worker) that never held the earlier
+ * ones. The run-stage may plan, build, or close a gate, so the line names the
+ * step only as the stage's own. Null when no rules part is in flight.
+ */
+export function codeGenerationRulesArrivingReason(marker: ActiveDirectiveMarker | null): string | null {
+  if (marker?.version !== 2 || marker.stage !== CODE_GENERATION_STAGE || marker.kind !== "load-steering") {
+    return null;
+  }
+  const engine = aidlcToolInvocation("orchestrate");
+  const loaded = `The Code Generation rules are still arriving (part ${marker.part} of ${marker.parts} has been loaded). ` +
+    `Run each command named here ${AS_ITS_OWN_COMMAND}.`;
+  const after = "follow each part until the Code Generation step itself arrives; nothing is built or handed to a worker before then.";
+  // Only a receipt in the engine's own shape is put in a command; anything
+  // else on the marker gets the fresh `next`, which is always safe to run.
+  const receipt = marker.continue_token;
+  return receipt !== undefined && PART_RECEIPT_RE.test(receipt)
+    ? `${loaded} Run \`${engine} continue ${receipt}\` and ${after} ` +
+      `If you do not have the earlier parts, run \`${engine} next\` instead.`
+    : `${loaded} Run \`${engine} next\` and ${after}`;
+}
+
+function refuseWhileRulesArrive(projectDir: string): void {
+  let marker: ActiveDirectiveMarker | null;
+  try {
+    marker = readActiveDirectiveMarker(projectDir, readFileSync(stateFilePath(projectDir), "utf-8"));
+  } catch {
+    return;
+  }
+  const reason = codeGenerationRulesArrivingReason(marker);
+  if (reason !== null) throw new Error(reason);
 }
 
 function codeGenerationAuthority(
   projectDir: string,
   requestedTarget: CodeGenerationTarget,
   batchPeers?: { units: string[]; markerSha256: string },
+  issued?: CodeGenerationIssuance,
 ): CodeGenerationAuthority {
   const target = normalizeCodeGenerationTarget(requestedTarget);
   const statePath = stateFilePath(projectDir);
@@ -1502,7 +2661,12 @@ function codeGenerationAuthority(
     throw new Error("Code Generation approval authority requires an active workflow state");
   }
   const state = readFileSync(statePath, "utf-8");
-  const marker = readActiveDirectiveMarker(projectDir, state);
+  // While `next` asks about the step it is about to issue, a state write since
+  // the engine's last step (a Construction setting, the walking-skeleton
+  // stance, the verification command) made that step out of date, not the
+  // person's approval: it binds the plan, the Unit and the attempt, below.
+  const marker = readActiveDirectiveMarker(projectDir, state) ??
+    (issued ? readIssuedDirectiveMarker(projectDir) : null);
   if (marker?.version !== 2) {
     throw new Error(
       "Code Generation approval authority is unavailable because the active directive is missing, stale, or legacy; run a fresh `next`",
@@ -1515,25 +2679,21 @@ function codeGenerationAuthority(
     target.unit === null || !batchPeers.units.includes(target.unit))) {
     throw new Error("Plan Approval batch directive changed while checking its members");
   }
-  if (marker.stage !== "code-generation") {
-    throw new Error(
-      `Code Generation approval authority does not match active directive stage "${marker.stage}"`,
-    );
-  }
-  if (marker.kind !== "run-stage" && marker.kind !== "invoke-swarm") {
-    throw new Error(
-      `Code Generation approval authority requires a run-stage or invoke-swarm directive, got "${marker.kind}"`,
-    );
-  }
+  // `next` asks whether a plan is approved while it routes the directive it is
+  // about to issue, before publishing it. The active directive is then whatever
+  // the engine said last (the question itself, a pause, a guard-recovery
+  // question, or one a compacted chat must re-read), and none of those decides
+  // which plan is current: the directive being issued does.
+  const scope = issued ?? activeCodeGenerationDirective(marker);
 
   if (target.unit === null) {
-    if (marker.kind !== "run-stage" || marker.unit !== undefined) {
+    if (scope.kind !== "run-stage" || scope.unit !== undefined) {
       throw new Error(
         "Stage-level Code Generation approval requires a zero-Unit run-stage directive",
       );
     }
-  } else if (marker.kind === "run-stage") {
-    if (marker.unit !== target.unit && !batchPeers) {
+  } else if (scope.kind === "run-stage") {
+    if (scope.unit !== target.unit && !batchPeers) {
       // A settled swarm emits one run-stage target for the whole batch. Its
       // other members still need their parent authority during delegation and
       // checkpoint review; only a committed, current group can select them.
@@ -1551,7 +2711,7 @@ function codeGenerationAuthority(
       }) : null;
       if (!receipt?.batch?.members.some((member) => member.unit === target.unit)) {
         throw new Error(
-          `Code Generation approval target unit "${target.unit}" does not match active directive unit "${marker.unit ?? "(none)"}"`,
+          `Code Generation approval target unit "${target.unit}" does not match active directive unit "${scope.unit ?? "(none)"}"`,
         );
       }
       assertPlanApprovalBatchLifecycle(projectDir, receipt);
@@ -1561,7 +2721,7 @@ function codeGenerationAuthority(
     if (
       dag.state !== "ok" ||
       !dag.units.includes(target.unit) ||
-      (!marker.units?.includes(target.unit) && !batchPeers)
+      (!scope.units.includes(target.unit) && !batchPeers)
     ) {
       throw new Error(
         `Code Generation approval target unit "${target.unit}" is not in the active swarm directive and authoritative Unit DAG`,
@@ -1701,6 +2861,10 @@ interface CodeGenerationContinuation {
   fence: ReturnType<typeof decideFence>;
   /** Read-only drift preview; generation start records it under the authority locks. */
   sourceChange?: AcceptedChange;
+  /** The approval was given in the attempt the person's own change request closed. */
+  carried?: true;
+  /** Where the contract is read from: the project, or a worker's parent. */
+  contractProject: string;
 }
 
 /**
@@ -1708,57 +2872,182 @@ interface CodeGenerationContinuation {
  * approved. Keep the original receipt and question identity: lowering a fence
  * does not manufacture a human answer, cross a target, or revive an old attempt.
  */
+// The human's earlier "Approve Plan" for this target and attempt, proven by its
+// receipt, whatever has changed in the plan or source since. A lowered fence
+// can only continue from this; it never stands in for it.
+/**
+ * The approval the person gave in the attempt their own change request closed.
+ *
+ * At a gate they say "rename the test file" or "do it differently". The engine
+ * sends the plan back with their words, the agent revises it, and that gate
+ * rejection opened a new stage attempt, so the receipt for their approval is
+ * keyed to the attempt before it. Asking them to approve a plan revised only
+ * for what they just asked is asking twice, so while the fence is lowered their
+ * approval carries to it; strict still asks, because its whole point is to ask.
+ *
+ * A reopen or a Redo is not that: it is a fresh attempt, whose plan comes back
+ * for approval. Its `GATE_REJECTED` row carries `Reopen: jump` or `Reopen: redo`
+ * (written by `aidlc-jump.ts reopen`), and nothing carries across those. A change
+ * they ask for at a late question carries `Reopen: change` and is their change
+ * request, whatever stage its row names, so the carry holds for it: that row
+ * reaches this plan's attempt through its `Gate Stages`. The cases are told apart
+ * by that field's value alone, never by reading the row's feedback text.
+ *
+ * Only the person's own approval of this question, for this target and piece of
+ * work, counts: the receipt must match the questions file's fingerprint and
+ * prompt hash exactly, so the only field it may differ in is the attempt floor.
+ *
+ * And it must be an approval they actually gave. With plan approval off the
+ * engine writes its own receipt for a plan it built without asking, carrying
+ * `choice: "Approve Plan"`, `session: "engine"` and a `skipped` field, and the
+ * questions file records "Plan approval off", which reads as approved. Carrying
+ * that would build a revision on an approval nobody gave: with plan approval
+ * still off the revised plan builds through the off path anyway, and once the
+ * person turns it on they get the question they asked for.
+ *
+ * And only once the plan has actually been revised. While it still reads as the
+ * plan they approved, their change request has not been carried out yet, and
+ * `next` owes them the `revise` step that hands the agent their words; carrying
+ * the approval then would skip it and build the unchanged plan. Ticking a step
+ * is not a revision: the fingerprint's projection already leaves task markers
+ * out, so the build that their rejection closed does not look like a change.
+ */
+function approvalFromTheirChangeRequest(
+  projectDir: string,
+  authority: CodeGenerationAuthority,
+  identity: PlanApprovalRuntimeIdentity,
+): PlanApprovalRuntimeReceipt | null {
+  const floor = /^GATE_REJECTED:(.+)#\d+$/.exec(authority.runFloor);
+  if (floor === null) return null;
+  const rejection = rejectionAtRunFloor(
+    readAuditShardEvents(projectDir), "code-generation", authority.unit ?? undefined, authority.runFloor,
+  );
+  if (rejection === undefined) return null;
+  if (rejectionIsFreshAttempt(rejection.block)) return null;
+  const plan = readFileSync(join(authority.stageDir, "code-generation-plan.md"), "utf-8");
+  const instructions = readFileSync(join(authority.stageDir, "unit-test-instructions.md"), "utf-8");
+  const contract = parseTestingContract(plan);
+  if (contract === null) return null;
+  return stalePlanApprovalReceiptsForTarget(
+    projectDir, identity.intentId, identity.targetId, authority.runFloor,
+  ).find((receipt) =>
+    receipt.choice === "Approve Plan" &&
+    receipt.skipped === undefined && receipt.session !== "engine" &&
+    runtimeIdentityMatches(receipt, { ...identity, runFloor: receipt.runFloor, promptSha256: receipt.promptSha256 }) &&
+    // Judged against that approval's own attempt, the way the revision route
+    // judges it: equal means the plan is still the one they approved.
+    approvalFingerprint(plan, instructions, contract.contract_sha256, receipt) !== receipt.fingerprint
+  ) ?? null;
+}
+
+function earlierPlanApproval(
+  projectDir: string,
+  target: CodeGenerationTarget,
+  issued?: CodeGenerationIssuance,
+): {
+  authority: CodeGenerationAuthority;
+  receipt: PlanApprovalRuntimeReceipt;
+  /** The approval was given in the attempt the person's own change request closed. */
+  carried?: true;
+} | null {
+  const authority = resolveCodeGenerationAuthority(projectDir, target, issued);
+  const questionsPath = join(authority.stageDir, "code-generation-questions.md");
+  // A checkout that changed its line endings has not changed the answer.
+  const questions = readFileSync(questionsPath, "utf-8").replace(/\r\n/g, "\n");
+  const fingerprint = questionsFileApprovalFingerprint(questions);
+  if (!fingerprint || !approvalFingerprintIsCurrentFormat(fingerprint) || !questionsFileApproved(questions)) return null;
+  const promptSha256 = createHash("sha256")
+    .update(`${questions.replace(/^\[Answer\]:[ \t]*.*$/gm, "[Answer]:").trimEnd()}\n`, "utf-8")
+    .digest("hex");
+  const identity: PlanApprovalRuntimeIdentity = {
+    targetId: authority.targetId,
+    intentId: authority.intentId,
+    runFloor: authority.runFloor,
+    fingerprint,
+    questionsFile: toPosix(relative(projectDir, questionsPath)),
+    promptSha256,
+  };
+  const receipt = readPlanApprovalReceipt(projectDir, identity);
+  // A lowered fence continues past a changed questions file too (a note, a
+  // reformat): the approval is of the plan content and attempt the receipt
+  // names, and only this machine's own receipt counts.
+  const standing = receipt ?? approvalFromTheirChangeRequest(projectDir, authority, identity);
+  if (
+    standing?.choice !== "Approve Plan" ||
+    !runtimeIdentityMatches(standing, {
+      ...identity, runFloor: standing.runFloor, promptSha256: standing.promptSha256,
+    })
+  ) return null;
+  const violation = readPlanApprovalViolation(projectDir);
+  if (violation?.version === 1 && violation.markerRevision === authority.markerRevision) return null;
+  return {
+    authority,
+    receipt: standing,
+    ...(standing.runFloor === authority.runFloor ? {} : { carried: true as const }),
+  };
+}
+
+// What an earlier approval needs to be executed under a lowered fence: the
+// material to build from, not renewed approval. A changed but well-formed
+// contract is usable, and drift is accepted because the fence is lowered.
+function continuationMaterial(
+  projectDir: string,
+  earlier: NonNullable<ReturnType<typeof earlierPlanApproval>>,
+  contractProject: string,
+): { artifacts: ReturnType<typeof codeGenerationApprovalArtifacts>; sourceChange?: AcceptedChange } | null {
+  const { authority, receipt } = earlier;
+  if (receipt.batch) assertPlanApprovalBatchLifecycle(contractProject, receipt);
+  const artifacts = codeGenerationApprovalArtifacts(projectDir, authority, contractProject);
+  if (!artifacts.planExists || !artifacts.instructionsExist ||
+    !usableTestingContract(parseTestingContract(artifacts.plan))) return null;
+  let sourceChange: AcceptedChange | undefined;
+  if (receipt.status !== "generation" && receipt.override === undefined) {
+    // The fence is lowered here, so a project whose files cannot all be read
+    // builds without the comparison (generation start says so in one line).
+    const current = workspaceSourceState(projectDir);
+    if (current === null) return { artifacts };
+    if (
+      !sameWorkspaceSource(receipt.certifiedSourceSha256, current.fingerprint) &&
+      !onlyAidlcFilesMovedSinceApproval(projectDir, receipt.certifiedSourceSha256, current)
+    ) {
+      const judged = judgePlanSourceDrift(
+        projectDir, authority.unit, receipt.certifiedSourceSha256, current, false, true, true,
+      );
+      if ("refusal" in judged) return null;
+      sourceChange = judged.accepted;
+    }
+  }
+  return { artifacts, ...(sourceChange ? { sourceChange } : {}) };
+}
+
+function continuationContractProject(
+  projectDir: string,
+  earlier: NonNullable<ReturnType<typeof earlierPlanApproval>>,
+): string {
+  return earlier.receipt.delegation
+    ? worktreeDelegationParent(projectDir, earlier.authority, earlier.receipt) : projectDir;
+}
+
 function codeGenerationContinuation(
   projectDir: string,
   target: CodeGenerationTarget,
+  issued?: CodeGenerationIssuance,
 ): CodeGenerationContinuation | null {
   try {
-    const authority = resolveCodeGenerationAuthority(projectDir, target);
-    const questionsPath = join(authority.stageDir, "code-generation-questions.md");
-    const questions = readFileSync(questionsPath, "utf-8");
-    const fingerprint = questionsFileApprovalFingerprint(questions);
-    if (!fingerprint || !approvalFingerprintIsCurrentFormat(fingerprint) || !questionsFileApproved(questions)) return null;
-    const promptSha256 = createHash("sha256")
-      .update(`${questions.replace(/^\[Answer\]:[ \t]*.*$/gm, "[Answer]:").trimEnd()}\n`, "utf-8")
-      .digest("hex");
-    const identity: PlanApprovalRuntimeIdentity = {
-      targetId: authority.targetId,
-      intentId: authority.intentId,
-      runFloor: authority.runFloor,
-      fingerprint,
-      questionsFile: toPosix(relative(projectDir, questionsPath)),
-      promptSha256,
-    };
-    const receipt = readPlanApprovalReceipt(projectDir, identity);
-    if (receipt?.choice !== "Approve Plan" || !runtimeIdentityMatches(receipt, identity)) return null;
-    const violation = readPlanApprovalViolation(projectDir);
-    if (violation?.version === 1 && violation.markerRevision === authority.markerRevision) return null;
-    const contractProject = receipt.delegation
-      ? worktreeDelegationParent(projectDir, authority, receipt) : projectDir;
+    const earlier = earlierPlanApproval(projectDir, target, issued);
+    if (earlier === null) return null;
+    const { authority, receipt } = earlier;
+    const contractProject = continuationContractProject(projectDir, earlier);
     const fence = {
       ...decideFence(contractProject, "plan-approval"),
       authority: authorityFor(projectDir),
     };
     if (fence.decision !== "stand-aside") return null;
-    if (receipt.batch) assertPlanApprovalBatchLifecycle(contractProject, receipt);
-    const artifacts = codeGenerationApprovalArtifacts(projectDir, authority, contractProject);
-    // These are the material needed to execute the work, not renewed approval:
-    // a changed but well-formed contract is usable under the lowered fence.
-    if (!artifacts.planExists || !artifacts.instructionsExist ||
-      !usableTestingContract(parseTestingContract(artifacts.plan))) return null;
-    let sourceChange: AcceptedChange | undefined;
-    if (receipt.status !== "generation" && receipt.override === undefined) {
-      const current = workspaceSourceState(projectDir);
-      if (current === null) return null;
-      if (current.fingerprint !== receipt.certifiedSourceSha256) {
-        const judged = judgePlanSourceDrift(
-          projectDir, authority.unit, receipt.certifiedSourceSha256, current, false, true,
-        );
-        if ("refusal" in judged) return null;
-        sourceChange = judged.accepted;
-      }
-    }
-    return { authority, artifacts, receipt, fence, ...(sourceChange ? { sourceChange } : {}) };
+    const material = continuationMaterial(projectDir, earlier, contractProject);
+    if (material === null) return null;
+    return {
+      authority, receipt, fence, contractProject, ...material, ...(earlier.carried ? { carried: true as const } : {}),
+    };
   } catch {
     return null;
   }
@@ -1791,18 +3080,112 @@ export function codeGenerationPlanApprovalFence(
 export function codeGenerationExecutionAllowed(
   projectDir: string,
   target: CodeGenerationTarget,
-  approval = evaluateCodeGenerationApproval(projectDir, target),
+  approval?: CodeGenerationApproval,
+  issued?: CodeGenerationIssuance,
 ): boolean {
-  return !approval.executionFailure &&
-    (approval.ok || codeGenerationContinuation(projectDir, target) !== null);
+  const current = approval ?? evaluateCodeGenerationApproval(projectDir, target, issued);
+  return !current.executionFailure &&
+    (current.ok || codeGenerationContinuation(projectDir, target, issued) !== null);
+}
+
+/**
+ * The build step a compaction or a state sync set aside, when Guard Policy is
+ * off and the person's approval for its target still stands: the step the
+ * engine issued last for this work, read from its own record (the set-aside
+ * marker keeps its stage, its Unit and the kind it was). Only a build step: a
+ * question, a gate, a parallel batch and a step whose rules were still
+ * arriving are not. Null otherwise, so every caller keeps its refusal.
+ */
+export function setAsideBuildUnderOff(
+  projectDir: string,
+  marker?: ActiveDirectiveMarker | null,
+): Extract<CodeGenerationIssuance, { kind: "run-stage" }> | null {
+  try {
+    const current = marker ?? readActiveDirectiveMarker(projectDir, readFileSync(stateFilePath(projectDir), "utf-8"));
+    if (
+      current?.version !== 2 || current.stage !== CODE_GENERATION_STAGE || current.kind !== "error" ||
+      current.ask_type !== undefined || current.out_of_date?.kind !== "run-stage"
+    ) return null;
+    const issued = codeGenerationIssuance(current, true);
+    if (issued?.kind !== "run-stage") return null;
+    const target = { unit: issued.unit?.trim() || null };
+    const fence = codeGenerationPlanApprovalFence(projectDir, target);
+    if (fence.decision !== "stand-aside" || fence.policy !== "off") return null;
+    return codeGenerationExecutionAllowed(projectDir, target, undefined, issued) ? issued : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A plan built on under Guard Policy off whose Testing Contract is no longer
+ * the current one (memory, scope, test strategy, project type, or the rules an
+ * AI-DLC update ships changed after the approval): one CHANGE_ACCEPTED row
+ * records it, once per contract pair. Only while the plan, its instructions and
+ * its contract are still what was approved: an edited plan is the lowered
+ * fence's own account (its stand-aside row). Nothing is said, since the cause
+ * may be an update and not the person. A ledger that cannot take the row never
+ * stops the build.
+ */
+function recordContinuedStaleContract(projectDir: string, continuation: CodeGenerationContinuation): void {
+  const { artifacts, receipt } = continuation;
+  if (continuation.fence.policy !== "off" || artifacts.contractValid || artifacts.contractHash === null) return;
+  if (approvalFingerprint(artifacts.plan, artifacts.instructions, artifacts.contractHash, receipt) !== receipt.fingerprint) return;
+  try {
+    const current = resolveTestingPosture(continuation.contractProject).contract_sha256;
+    recordAcceptedChanges(projectDir, [{
+      checkpoint: "plan-approval",
+      stage: CODE_GENERATION_STAGE,
+      unit: continuation.authority.unit,
+      changed: null,
+      recorded: artifacts.contractHash,
+      current,
+      notice: "The Testing Contract changed after the plan was approved; the build follows the plan as approved.",
+    }]);
+  } catch (error) {
+    recordHookDrop(projectDir, "testing-posture", `CHANGE_ACCEPTED row not recorded: ${errorMessage(error)}`);
+  }
+}
+
+/**
+ * Whether the plan behind a Code Generation completion still waits on the
+ * person: a target has no approval that lets it build (no plan yet, not
+ * approved, or changed since under strict), the check the build itself meets.
+ * Each target is judged as its own build step would be, never through the step
+ * marker, which the gate's opening retires. A judgement that throws counts as
+ * no wait, so the completion's own checks decide.
+ */
+export function codeGenerationPlanWaits(projectDir: string, units: ReadonlyArray<string | null>): boolean {
+  return units.some((unit) => {
+    try {
+      const issued: CodeGenerationIssuance = unit === null ? { kind: "run-stage" } : { kind: "run-stage", unit };
+      return !codeGenerationExecutionAllowed(projectDir, { unit }, undefined, issued);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** The step a completion gets while its plan waits: the plan's question is `next`'s. */
+export function codeGenerationPlanWaitsStep(): string {
+  return `The code plan is not approved yet: run \`${aidlcToolInvocation("orchestrate")} next\` and follow the step it prints.`;
 }
 
 function recordCodeGenerationContinuation(
   projectDir: string,
   continuation: CodeGenerationContinuation,
   operation: string,
-): string {
+): string[] {
   const detail = `${operation} for ${continuation.authority.targetId} using current content; the earlier approval is unchanged`;
+  // An approved plan that changed before the build is named for the person, in
+  // place of the stand-aside line below. Only before the build: this is the
+  // lowered fence's own account, where the person is owed that line and a fence
+  // that is off asks nothing new. Once the build has started, the change and
+  // the offer to build the approved plan instead reach them through the
+  // directive's own change notice, not through the fence's account.
+  const changed = approvedPlanChangeLine(
+    projectDir, { unit: continuation.authority.unit }, undefined, false, /* afterBuild */ false,
+  );
   const recorded = recordGuardStoodAside(projectDir, {
     fence: "plan-approval",
     authority: continuation.fence.authority,
@@ -1810,10 +3193,21 @@ function recordCodeGenerationContinuation(
     tool: `testing-posture ${operation}`,
     details: detail,
   });
+  // The row is the lowered fence's account of what it let through, not
+  // approval evidence: a ledger that cannot take it never stops the person's
+  // build. The line says it was not recorded, and the doctor lists the miss.
   if (!recorded) {
-    throw new Error("Code Generation continuation could not be recorded in the audit ledger. Repair the ledger and retry; the earlier approval and plan-approval setting are unchanged.");
+    recordHookDrop(projectDir, "testing-posture", `GUARD_STOOD_ASIDE row not recorded (audit ledger busy or not writable): ${detail}`);
   }
-  return guardStoodAsideLine("plan-approval", continuation.fence.source, detail);
+  const line = guardStoodAsideLine("plan-approval", continuation.fence.source, detail, recorded);
+  // Under Guard Policy off the row is the whole account: the stand-aside line
+  // is not said.
+  const speaks = guardStandAsideSpeaks(continuation.fence);
+  if (changed === null) return speaks ? [line] : [];
+  // An approved plan that changed is named in place of the stand-aside line.
+  // A row the ledger could not take is still said beside it, so the doctor's
+  // list matches.
+  return recorded || !speaks ? [changed] : [changed, line];
 }
 
 export interface LegacyPlanApprovalGuardState {
@@ -1886,7 +3280,7 @@ export function legacyPlanApprovalGuardState(
     const sourceFloorValid =
       plannedSource === null ||
       plannedSource === UNBINDABLE_FINGERPRINT ||
-      workspaceSourceFingerprint(projectDir) === plannedSource;
+      sameWorkspaceSource(plannedSource, workspaceSourceFingerprint(projectDir));
     if (approval.ok) {
       return {
         active: true,
@@ -2003,7 +3397,7 @@ function runtimeIdentityMatches(
 
 export const PLAN_APPROVAL_BATCH_FALLBACK =
   "Use decision/answer --stage code-generation --checkpoint plan-approval " +
-  "--unit <unit> --questions-file <path> --session <id> separately for each unit.";
+  "--unit <unit> --questions-file <path> separately for each unit.";
 
 interface PlanApprovalBatchSelection {
   batch: string;
@@ -2117,7 +3511,7 @@ function assertPlanApprovalBatchLifecycle(projectDir: string, receipt: PlanAppro
 function planApprovalBatchSelection(projectDir: string, file: string): PlanApprovalBatchSelection {
   const record = recordDir(projectDir);
   if (record === null) throw new Error("Cannot resolve the active intent record.");
-  const path = recordFileTargetOrThrow(record, file);
+  const path = recordFileTargetOrThrow(record, recordRelativeFileName(projectDir, record, file));
   const contents = readRegularFileNoFollowOrThrow(path, "Plan Approval batch manifest", 64 * 1024).toString("utf-8");
   let value: unknown;
   try {
@@ -2266,13 +3660,19 @@ export function recordPlanApprovalBatchReceipts(
     const response = readPlanApprovalResponse(projectDir, session);
     if (
       !challenge?.batch || challenge.batch.bindingSha256 !== batch.bindingSha256 ||
-      !response || response.challengeId !== challenge.challengeId || response.choice !== choice
+      !response || response.challengeId !== challenge.challengeId ||
+      (response.choice !== undefined && response.choice !== choice)
     ) {
-      throw new Error("Plan Approval batch requires the actual offered choice from this prompt and session for exactly these plans");
+      throw new Error(
+        "Plan Approval batch requires the person's reply to this prompt, in this session, for exactly these plans" +
+          offeredChoiceNextStep(challenge, response, choice, {
+            batch: true, samePlan: challenge?.batch?.bindingSha256 === batch.bindingSha256,
+          }),
+      );
     }
     const source = workspaceSourceState(projectDir);
     if (source === null) throw new PlanApprovalUnbindableError("recorded");
-    if (evidence.some((entry) => entry.plannedSourceSha256 !== source.fingerprint)) {
+    if (evidence.some((entry) => !sameWorkspaceSource(entry.plannedSourceSha256, source.fingerprint))) {
       throw new Error("Plan Approval batch source changed; re-fingerprint and re-present every plan");
     }
     keepWorkspaceSourceSnapshot(projectDir, source);
@@ -2332,6 +3732,7 @@ export function recordPlanApprovalChallenge(
   requireExactOptionLabels = false,
   hashOptionLabels = false,
   useLegacyDirectiveOffer = false,
+  promptText?: string,
 ): PlanApprovalRuntimeChallenge {
   if (!session.trim()) {
     throw new Error("Plan Approval challenge requires a nonblank session");
@@ -2392,6 +3793,9 @@ export function recordPlanApprovalChallenge(
       options: storedOptions,
       requireExactOptionLabels,
       hashedOptionLabels: effectiveHashedOptions,
+      ...(promptText
+        ? { promptDigest: createHash("sha256").update(promptText.trim(), "utf-8").digest("hex") }
+        : {}),
     };
     writePlanApprovalChallenge(projectDir, challenge);
     if (useLegacyDirectiveOffer) {
@@ -2404,35 +3808,56 @@ export function recordPlanApprovalChallenge(
     : createChallenge();
 }
 
-function offeredCheckpointChoice<T extends string>(
-  options: [string, string],
-  responseText: string,
-  approveChoice: T,
-  hashedOptionLabels = false,
-  requireExactOptionLabels = false,
-): T | "Request Changes" | null {
-  // One trailing "(Recommended)" is the Codex label decoration, not part of the
-  // human's choice. Nothing else about the match is loosened.
-  const response = stripRecommendedDecorator(responseText);
-  const comparison = hashedOptionLabels
-    ? createHash("sha256")
-      .update(response.toLowerCase(), "utf-8")
-      .digest("hex")
-    : response.toLowerCase();
-  const matchedIndex = options.findIndex((option) =>
-    hashedOptionLabels
-      ? option === comparison
-      : option.toLowerCase() === comparison
-  );
-  if (matchedIndex >= 0) {
-    return matchedIndex === 0 ? approveChoice : "Request Changes";
+// The step that follows a refusal to record the conductor's choice.
+function offeredChoiceNextStep(
+  challenge: PlanApprovalRuntimeChallenge | null,
+  response: PlanApprovalRuntimeResponse | null,
+  choice: "Approve Plan" | "Request Changes",
+  expected: { batch: boolean; samePlan: boolean },
+): string {
+  if (challenge && Boolean(challenge.batch) !== expected.batch) {
+    return expected.batch
+      ? ". The pending Plan Approval question is for a single plan, not this batch: present the batch question with `decision --batch-file` first."
+      : ". The pending Plan Approval question is for a batch of plans: record it with `answer --batch-file`.";
   }
-  if (requireExactOptionLabels) return null;
-  if (response === "1") return approveChoice;
-  if (response === "2") return "Request Changes";
-  if (response.toLowerCase() === approveChoice.toLowerCase()) return approveChoice;
-  if (response.toLowerCase() === "request changes") return "Request Changes";
-  return null;
+  if (challenge && !expected.samePlan) {
+    return ". The pending question was presented for a different plan or attempt: re-run the fingerprint " +
+      "command, record a fresh decision, and ask again.";
+  }
+  if (challenge && response?.challengeId === challenge.challengeId && response.choice !== undefined &&
+    response.choice !== choice) {
+    return `. The person picked "${response.choice}" for this question; record that choice instead, or ask them.`;
+  }
+  return ". The person has not replied to this question yet: end the turn, wait for their reply, then " +
+    "record the choice they made.";
+}
+
+// The question a picker reply arrived under, as the harness reported it.
+export interface PlanApprovalPickerQuestion {
+  question: string | null;
+  options: string[] | null;
+  // A multi-select picker, or a reply carrying several picks.
+  severalPicks: boolean;
+}
+
+// A picker reply answers the plan only when it was the recorded question,
+// asked alone, as a single choice, with exactly the two recorded options in
+// their recorded order.
+function pickerAsksPlanApproval(
+  challenge: PlanApprovalRuntimeChallenge,
+  picker: PlanApprovalPickerQuestion,
+): boolean {
+  if (!picker.question || picker.severalPicks) return false;
+  // A challenge recorded before prompt digests existed pairs on labels alone.
+  if (
+    challenge.promptDigest !== undefined &&
+    createHash("sha256").update(picker.question.trim(), "utf-8").digest("hex") !== challenge.promptDigest
+  ) return false;
+  // In the recorded order: a reply of "1", "A", or "the first one" names the
+  // first option shown, which must be Approve Plan.
+  const offered = (picker.options ?? []).map((label) => stripRecommendedDecorator(label).toLowerCase());
+  const recorded = challenge.options.map((label) => label.toLowerCase());
+  return offered.length === 2 && offered[0] === recorded[0] && offered[1] === recorded[1];
 }
 
 export interface PlanApprovalHumanResponseResult {
@@ -2443,23 +3868,37 @@ export function recordPlanApprovalHumanResponse(
   projectDir: string,
   session: string,
   responseText: string,
+  picker?: PlanApprovalPickerQuestion,
 ): PlanApprovalHumanResponseResult {
   return withAuditLock(projectDir, () => {
+  // The hook keeps that the person replied to this question and their exact
+  // words; the conductor reads them and records the choice they made. A picker
+  // reply counts only when the picker asked this question.
   const challenge = readPlanApprovalChallenge(projectDir, session);
-  if (challenge) {
-    const choice = offeredCheckpointChoice(
-      challenge.options, responseText, "Approve Plan",
-      challenge.hashedOptionLabels, challenge.requireExactOptionLabels,
-    );
-    if (choice) {
+  const text = responseText.trim();
+  if (challenge && text && !isNonAnswer(text) && !(picker && !pickerAsksPlanApproval(challenge, picker))) {
+    const previous = readPlanApprovalResponse(projectDir, session);
+    const earlier = previous?.challengeId === challenge.challengeId ? previous.words : undefined;
+    const words = (earlier ? `${earlier}\n${text}` : text).slice(-PROTECTED_RESPONSE_WORDS_MAX_CHARS);
+    // A reply that is exactly one offered option is the person's pick; a
+    // record of the other choice is refused. Legacy nonce labels are hashed.
+    const pick = challenge.hashedOptionLabels
+      ? challenge.options.indexOf(
+        createHash("sha256").update(stripRecommendedDecorator(text).toLowerCase(), "utf-8").digest("hex"),
+      )
+      : exactOptionPick(text, challenge.options);
+    // Legacy nonce labels and grouped approval accept only an exact pick: the
+    // picker is the only way those windows answer. Any other reply may still
+    // be the legacy recovery choice below.
+    const exactOnly = challenge.hashedOptionLabels || challenge.requireExactOptionLabels;
+    if (!exactOnly || (pick !== null && pick >= 0)) {
       writePlanApprovalResponse(projectDir, {
         version: 1,
         session,
         challengeId: challenge.challengeId,
-        choice,
-        responseSha256: createHash("sha256")
-          .update(responseText.trim(), "utf-8")
-          .digest("hex"),
+        ...(pick === 0 ? { choice: "Approve Plan" as const } : pick === 1 ? { choice: "Request Changes" as const } : {}),
+        responseSha256: createHash("sha256").update(words, "utf-8").digest("hex"),
+        words,
       });
       return { recorded: true };
     }
@@ -2486,69 +3925,161 @@ export function recordPlanApprovalHumanResponse(
   });
 }
 
+// A picker reply answers the protected question when it is a single pick from
+// a picker offering its choices (pickerOffersChoices), and the picker asked
+// it: its recorded text, or, however the conductor worded it, a
+// pick of one of those choices. Several picks are no one choice, whatever the
+// question; a picker offering a different set, even under the recorded text,
+// answers some other question.
+function pickerAsksProtectedQuestion(
+  question: ProtectedQuestion, questionText: string, picker: PlanApprovalPickerQuestion | undefined, picked: string,
+): boolean {
+  if (picker?.severalPicks) return false;
+  if (picker?.options?.length && !pickerOffersChoices(picker.options, APPROVAL_GATE_CHOICES)) return false;
+  if (createHash("sha256").update(questionText, "utf-8").digest("hex") === question.promptDigest) return true;
+  if (!picker?.options?.length) return false;
+  return isOneOfChoices(picked, APPROVAL_GATE_CHOICES);
+}
+
+// The person may answer a question that needs their own reply to it (a Unit or
+// batch checkpoint, the verification command, a Construction policy question)
+// in any chat. With no question of its own in this chat, the one another chat
+// asked moves here, with any reply already kept for it, so this reply pairs
+// with it and its answer needs no second reply. Only the newest question
+// asked in any chat moves, while nothing has answered it: a reply never pairs
+// with an older question, nor with one when another was asked after it.
+function protectedQuestionFromAnotherChat(projectDir: string, session: string): ProtectedQuestion | null {
+  if (existsSync(join(projectDir, planApprovalChallengeRelativePath(projectDir, session)))) return null;
+  const elsewhere = protectedQuestionsElsewhere(projectDir, session);
+  if (elsewhere.length === 0) return null;
+  const rows = sortAttemptEvents(readAuditShardEvents(projectDir).filter((row) => DECISION_PAIRING_EVENTS.has(row.event)));
+  const at = rows.findLastIndex((row) => row.event === "DECISION_RECORDED");
+  if (at === -1) return null;
+  const asked = rows[at].block;
+  const field = (name: string): string | null => auditBlockField(asked, name);
+  if (rows.slice(at + 1).some((row) =>
+    auditBlockField(row.block, "Stage") === field("Stage") && decisionAnsweredBy(asked, row.event, row.block))) {
+    return null;
+  }
+  const askedAbout = ({ kind, target }: ProtectedQuestion): boolean => {
+    switch (field("Checkpoint")) {
+      case "Construction Unit Approval":
+        return kind === "checkpoint-approval" && target.fingerprint === field("Fingerprint") && target.kind === "unit" &&
+          target.unit === field("Unit") && target.checkpointKind === field("Kind");
+      case "Swarm Batch Approval":
+        return kind === "checkpoint-approval" && target.fingerprint === field("Fingerprint") && target.kind === "batch" &&
+          String(target.batch) === field("Batch number");
+      case VERIFICATION_COMMAND_CHECKPOINT:
+        return kind === "verification-command" && target.commandSha256 === field("Command SHA-256");
+      case CONSTRUCTION_POLICY_CHECKPOINT:
+        return kind === "construction-policy" && target.field === field("Field") && target.value === field("Value");
+      default:
+        return false;
+    }
+  };
+  const matching = elsewhere.filter(askedAbout);
+  const question = matching.find((candidate) =>
+    readProtectedResponse(projectDir, candidate.session)?.challengeId === candidate.challengeId) ?? matching[0];
+  return question ? moveProtectedQuestion(projectDir, question, session) : null;
+}
+
+// The person's reply to a construction policy, verification command, or
+// Construction checkpoint question. The hook keeps that a person replied to
+// this exact question and their words, verbatim; the conductor reads them and
+// records the choice the person made. A picker reply counts only when the
+// picker asked this question. Nothing is inferred from the words here.
 export function recordProtectedHumanResponse(
   projectDir: string, session: string, responseText: string, questionText: string | null,
+  picker?: PlanApprovalPickerQuestion,
 ): { recorded: boolean } {
   return withAuditLock(projectDir, () => {
-    const question = readProtectedQuestion(projectDir, session);
+    const text = responseText.trim();
+    const question = readProtectedQuestion(projectDir, session) ??
+      (text && !isNonAnswer(text) ? protectedQuestionFromAnotherChat(projectDir, session) : null);
     if (!question) return { recorded: false };
-    if (question.promptDigest !== undefined && questionText !== null &&
-      createHash("sha256").update(questionText, "utf-8").digest("hex") !== question.promptDigest) {
+    const picked = question.promptDigest !== undefined && questionText !== null;
+    if (picked && !pickerAsksProtectedQuestion(question, questionText, picker, responseText)) {
       return { recorded: false };
     }
-    const choice = offeredCheckpointChoice(
-      question.options, responseText, "Approve", true, question.kind !== "verification-command",
-    );
-    if (!choice) return { recorded: false };
+    if (!text || isNonAnswer(text)) return { recorded: false };
+    const previous = readProtectedResponse(projectDir, session);
+    const earlier = previous?.challengeId === question.challengeId ? previous.words : undefined;
+    const words = (earlier ? `${earlier}\n${text}` : text).slice(-PROTECTED_RESPONSE_WORDS_MAX_CHARS);
+    // A reply that is exactly one of the choices this question offered is the
+    // person's pick, kept so a record of the other choice is refused; any
+    // other reply is the conductor's to read, and the latest reply decides.
+    const pick = protectedQuestionPick(question, text);
+    markProtectedQuestionReplied(projectDir, question);
     writeProtectedResponse(projectDir, {
-      version: 1, session, challengeId: question.challengeId, choice,
-      responseSha256: createHash("sha256").update(responseText.trim(), "utf-8").digest("hex"),
+      version: 1, session, challengeId: question.challengeId,
+      ...(pick === null ? {} : { choice: pick }),
+      responseSha256: createHash("sha256").update(words, "utf-8").digest("hex"),
+      words,
     });
     return { recorded: true };
   });
 }
 
-export interface PlanApprovalOverrideRequestResult {
-  recorded: boolean;
+// When the engine first offered building the plan anyway (a refusal that says
+// the project's files cannot be checked), kept in the work's own record. The
+// person's reply after it is what lets the conductor record the override.
+const PLAN_APPROVAL_OVERRIDE_OFFERED = "plan-approval-override-offered.json";
+
+/** A command that hands the agent a refusal offering building anyway keeps when it was first shown. */
+export function notePlanApprovalOverrideOffered(projectDir: string): void {
+  noteEngineAskMark(projectDir, PLAN_APPROVAL_OVERRIDE_OFFERED);
+}
+
+export function clearPlanApprovalOverrideOffered(projectDir: string): void {
+  clearEngineAskMark(projectDir, PLAN_APPROVAL_OVERRIDE_OFFERED);
+}
+
+/** Whether `error` is a refusal whose remedies offer building the plan anyway. */
+export function offersPlanApprovalOverride(error: unknown): boolean {
+  return error instanceof PlanApprovalUnbindableError ||
+    (error instanceof PlanApprovalSourceDriftError && error.unbound);
 }
 
 /**
- * Half A of the break-glass pairing. Called by the human-turn hook ONLY for a
- * typed prompt (the UserPromptSubmit text), never for a picked option arriving
- * through a tool response. The whole trimmed prompt must be the single line
- * `Override Plan Approval: <reason>`; the reason is kept verbatim (trimmed) and
- * its sha256 is what `answer --override` must match for the same session.
+ * The person asked for the plan to be built anyway: they replied after the
+ * refusal offering it was shown, and no approval or other decision has used
+ * that reply since (an answer they gave in the same message leaves it
+ * standing). A pick counts as a reply; a command to AIDLC does not; an
+ * unattended run mints no turn. The conductor reads what they meant.
  */
-export function recordPlanApprovalOverrideRequest(
-  projectDir: string,
-  session: string,
-  promptText: string,
-): PlanApprovalOverrideRequestResult {
-  if (!session.trim()) return { recorded: false };
-  const match = PLAN_APPROVAL_OVERRIDE_PHRASE_RE.exec(promptText.trim());
-  if (!match) return { recorded: false };
-  const reason = match[1].trim();
-  if (!reason) return { recorded: false };
-  const request: PlanApprovalOverrideRequest = {
-    version: 1,
-    session,
-    reason,
-    reasonSha256: planApprovalOverrideReasonSha256(reason),
-    requestedAt: isoTimestamp(),
-    intentId: activeIntentUuid(projectDir) ?? "bare-space",
-  };
-  writePlanApprovalOverrideRequest(projectDir, request);
-  return { recorded: true };
+export function personAskedForPlanApprovalOverride(projectDir: string): boolean {
+  const offered = engineAskMark(projectDir, PLAN_APPROVAL_OVERRIDE_OFFERED);
+  if (offered === null || !personRepliedAfter(projectDir, offered)) return false;
+  const state = humanTurnState(projectDir, { replies: true });
+  return state === "acted" || state === "answered";
 }
 
-export function planApprovalOverrideReasonSha256(reason: string): string {
-  return createHash("sha256").update(reason.trim(), "utf-8").digest("hex");
+/** Their words for the record: their latest reply since the offer, when the host passed any. */
+export function planApprovalOverridePersonReply(projectDir: string): string | null {
+  const offered = engineAskMark(projectDir, PLAN_APPROVAL_OVERRIDE_OFFERED);
+  return offered === null ? null : latestPersonTurn(projectDir, { repliesAfter: offered })?.words ?? null;
+}
+
+/** The refusal when no such reply is on record, with the step for an unattended run or a reply not recorded. */
+export function planApprovalOverrideHumanOnly(projectDir: string): string {
+  return `${PLAN_APPROVAL_OVERRIDE_HUMAN_ONLY}${unattendedHumanPresenceHint(projectDir)}`;
 }
 
 export interface PlanApprovalReceiptResult {
   receipt: PlanApprovalRuntimeReceipt | null;
   /** Human lines for source drift accepted under `relaxed` while certifying. */
   changeNotices: string[];
+}
+
+// The one recovery for an answer that cannot pair with its prompt. The answer
+// binds only in the session it arrives from, so the step is to offer the prompt
+// again there; a conversation with no Runtime Session line gets one from a new
+// chat. Harness-neutral: every harness starts a session with the entry skill.
+export function planApprovalSessionRecovery(): string {
+  return "Next: re-run the Plan Approval decision command with that --session value, present the Plan Approval " +
+    "question, wait for the human's answer, then run the answer command with the same value. If this conversation " +
+    "shows no `AIDLC Runtime Session:` line, ask the human to start a new chat session and run " +
+    `${entrySkillInvocation()} to re-offer the Plan Approval question.`;
 }
 
 export function recordPlanApprovalReceipt(
@@ -2580,19 +4111,34 @@ function certifyPlanApprovalReceipt(
     challenge.batch !== undefined ||
     !response ||
     challenge.challengeId !== response.challengeId ||
-    response.choice !== choice ||
+    (response.choice !== undefined && response.choice !== choice) ||
     !runtimeIdentityMatches(challenge, identity)
   ) {
-    throw new Error(
-      "Plan Approval requires the actual offered choice from this prompt and session",
-    );
+    const samePlan = challenge !== null && runtimeIdentityMatches(challenge, identity);
+    const unanswered = challenge !== null && !challenge.batch && samePlan &&
+      response?.challengeId !== challenge.challengeId;
+    let refusal = "Plan Approval requires the person's reply to this prompt, in this session" +
+      (challenge
+        ? offeredChoiceNextStep(challenge, response, choice, { batch: false, samePlan })
+        : `; no prompt was recorded for session "${session}".`);
+    // The answer binds only in the session it arrives from, so a missing prompt
+    // or answer can mean the --session value is not this conversation's (a new
+    // chat, a placeholder value). Asking again there would never pair.
+    if (!challenge || unanswered) {
+      if (unanswered) {
+        refusal += " An answer is recorded only in the session it arrives from; if the human already chose " +
+          `an option, "${session}" may not be this conversation's session.`;
+      }
+      refusal += ` ${runtimeSessionHint(projectDir)} ${planApprovalSessionRecovery()}`;
+    }
+    throw new Error(refusal);
   }
   const receiptBarrier =
     process.env.AIDLC_TEST_PLAN_APPROVAL_RECEIPT_BARRIER?.trim();
   if (receiptBarrier) {
     writeFileSync(`${receiptBarrier}.snapshotted`, "snapshotted\n", "utf-8");
     const waitCell = new Int32Array(new SharedArrayBuffer(4));
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + DEFAULT_SUBPROCESS_TIMEOUT_MS;
     while (!existsSync(`${receiptBarrier}.release`)) {
       if (Date.now() >= deadline) {
         throw new Error("timed out waiting at Plan Approval receipt barrier");
@@ -2604,11 +4150,11 @@ function certifyPlanApprovalReceipt(
     // Requesting changes withdraws the decision, so it clears BOTH halves: the
     // challenge AND any receipt for this exact identity. Without the second
     // clear, identical content could be re-approved by rewriting the answer tag,
-    // because nothing else about the identity had moved. A typed break-glass
-    // request is withdrawn with it.
+    // because nothing else about the identity had moved. An offer to build it
+    // anyway is withdrawn with it: the next refusal offers it again.
     clearPlanApprovalChallenge(projectDir, session);
     clearPlanApprovalReceipt(projectDir, identity);
-    clearPlanApprovalOverrideRequest(projectDir, session);
+    clearPlanApprovalOverrideOffered(projectDir);
     return { receipt: null, changeNotices: [] };
   }
   // Certify the source twice, then write. The answer path never unlinks a
@@ -2624,7 +4170,7 @@ function certifyPlanApprovalReceipt(
     throw new PlanApprovalUnbindableError("recorded");
   }
   const changeNotices: string[] = [];
-  if (sourceBefore !== evidence.plannedSourceSha256) {
+  if (!sameWorkspaceSource(evidence.plannedSourceSha256, sourceBefore)) {
     const judged = judgePlanSourceDrift(
       projectDir,
       evidence.authority.unit,
@@ -2654,11 +4200,12 @@ function certifyPlanApprovalReceipt(
     status: "approved",
   };
   writePlanApprovalReceipt(projectDir, receipt);
+  keepApprovedPlanCopy(projectDir, evidence.authority, evidence.fingerprint, readFileSync(evidence.questionsPath, "utf-8"));
   keepWorkspaceSourceSnapshot(projectDir, stateBefore);
   clearPlanApprovalChallenge(projectDir, session);
-  // A normal receipt spends any typed break-glass request too: the phrase
-  // authorized at most one run, and that run needed no override.
-  clearPlanApprovalOverrideRequest(projectDir, session);
+  // A normal receipt ends any offer to build it anyway: that run needed no
+  // override.
+  clearPlanApprovalOverrideOffered(projectDir);
   // Sweep this target's receipts from attempts that have ended. Nothing deletes a
   // receipt to invalidate it any more, so the store is tidied here instead.
   collectStalePlanApprovalReceipts(
@@ -2679,47 +4226,25 @@ export interface PlanApprovalOverrideReceiptResult {
 }
 
 export class PlanApprovalOverrideHumanOnlyError extends Error {
-  constructor() {
-    super(PLAN_APPROVAL_OVERRIDE_HUMAN_ONLY);
+  constructor(message = PLAN_APPROVAL_OVERRIDE_HUMAN_ONLY) {
+    super(message);
     this.name = "PlanApprovalOverrideHumanOnlyError";
   }
 }
 
 /**
- * The typed request that authorizes `answer --override` for this session and
- * reason, or null. Half A must have written it (the human typed the phrase),
- * its digest must be the digest of the reason given now, its stored reason must
- * hash to its own stored digest (an edited file is not a request), and, once
- * the evidence names the intent, it must have been typed under that intent.
- */
-export function authorizingPlanApprovalOverrideRequest(
-  projectDir: string,
-  session: string,
-  reason: string,
-  intentId: string | null,
-): PlanApprovalOverrideRequest | null {
-  const request = readPlanApprovalOverrideRequest(projectDir, session);
-  if (request === null) return null;
-  const expected = planApprovalOverrideReasonSha256(reason);
-  if (request.reasonSha256 !== expected) return null;
-  if (planApprovalOverrideReasonSha256(request.reason) !== expected) return null;
-  if (intentId !== null && request.intentId !== intentId) return null;
-  return request;
-}
-
-/**
- * Half B of the break-glass pairing. The normal receipt path runs first; when
- * it succeeds there was nothing to override and its receipt stands. When it
- * refuses, its refusal (plus the source-boundary state when the workspace
- * cannot be bound) is kept as the failed checks, the typed request is
- * re-validated and consumed inside this same transaction (a request that
- * vanished or changed since the caller's precheck is not a request), then
- * `recordOverride` is called so the ledger row lands FIRST, and only then is a
- * receipt bound to content and attempt only written: no challenge/response
- * pairing and no source certification. A row that cannot be appended leaves no
- * receipt and spends no request, so the human's phrase is still there for the
- * retry. The certified source is whatever binds now, or `unbindable`;
- * downstream checks skip the source comparison for an override receipt.
+ * The break-glass record. The person's reply after the offer is checked again
+ * inside this transaction (a reply a decision used since the caller's precheck
+ * is not one). The normal receipt path runs first; when it succeeds there was
+ * nothing to override and its receipt stands. When it refuses, its refusal
+ * (plus the source-boundary state when the workspace cannot be bound) is kept
+ * as the failed checks, then `recordOverride` is called so the ledger row lands
+ * FIRST, and only then is a receipt bound to content and attempt only written:
+ * no challenge/response pairing and no source certification. A row that cannot
+ * be appended leaves no receipt and ends no offer, so the person's reply still
+ * stands for the retry. The certified source is whatever binds now, or
+ * `unbindable`; downstream checks skip the source comparison for an override
+ * receipt.
  */
 export function recordPlanApprovalOverrideReceipt(
   projectDir: string,
@@ -2729,15 +4254,8 @@ export function recordPlanApprovalOverrideReceipt(
   recordOverride: (failedChecks: readonly string[]) => void,
 ): PlanApprovalOverrideReceiptResult {
   return withActiveDirectiveLock(projectDir, () => {
-    if (
-      authorizingPlanApprovalOverrideRequest(
-        projectDir,
-        session,
-        reason,
-        evidence.authority.intentId,
-      ) === null
-    ) {
-      throw new PlanApprovalOverrideHumanOnlyError();
+    if (!personAskedForPlanApprovalOverride(projectDir)) {
+      throw new PlanApprovalOverrideHumanOnlyError(planApprovalOverrideHumanOnly(projectDir));
     }
     const failedChecks: string[] = [];
     try {
@@ -2776,7 +4294,7 @@ export function recordPlanApprovalOverrideReceipt(
     writePlanApprovalReceipt(projectDir, receipt);
     keepWorkspaceSourceSnapshot(projectDir, current);
     clearPlanApprovalChallenge(projectDir, session);
-    clearPlanApprovalOverrideRequest(projectDir, session);
+    clearPlanApprovalOverrideOffered(projectDir);
     collectStalePlanApprovalReceipts(
       projectDir,
       identity.intentId,
@@ -2834,12 +4352,18 @@ function planApprovalQuestionEvidence(
     throw new Error("Plan Approval requires non-empty plan and unit-test instructions");
   }
   if (!artifacts.contractValid || artifacts.expectedFingerprint === null) {
-    throw new Error("Plan Approval requires the current Testing Contract");
+    throw new Error(
+      `Plan Approval requires the current Testing Contract: ${testingContractDefectReason(artifacts.plan) ??
+        "the embedded contract is stale because memory, scope, test strategy, project type, or the installed AIDLC version changed. " +
+          `Run \`${aidlcToolInvocation("testing-posture")} render\`, replace the whole \`${CONTRACT_HEADING}\` section ` +
+          "with its output, then re-run the fingerprint command."}`,
+    );
   }
   if (artifacts.recordedFingerprint !== artifacts.expectedFingerprint) {
     throw new Error(
-      artifacts.recordedFingerprint !== null &&
-        !approvalFingerprintIsCurrentFormat(artifacts.recordedFingerprint)
+      artifacts.recordedFingerprint === null
+        ? `Plan Approval found no recorded fingerprint: ${missingPlanApprovalFingerprintReason(artifacts.questions)}`
+        : !approvalFingerprintIsCurrentFormat(artifacts.recordedFingerprint)
         ? "The recorded Plan Approval fingerprint was written under an earlier format. " +
             "Re-run the fingerprint command, re-present the plan, and approve again."
         : "Plan Approval fingerprint does not match the active intent, target, stage attempt, plan, instructions, and Testing Contract. " +
@@ -2847,7 +4371,12 @@ function planApprovalQuestionEvidence(
     );
   }
   const latest = latestPlanApproval(artifacts.questions);
-  if (!latest.found || latest.answer === null || latest.answer !== expectedAnswer) {
+  // A blank is read exactly; a choice is read by its label (the recorder's
+  // option letter is not the answer, see planApprovalAnswerLabel).
+  const answered = latest.answer === null
+    ? null
+    : expectedAnswer === "" ? latest.answer : planApprovalAnswerLabel(latest.answer);
+  if (!latest.found || answered === null || answered.toLowerCase() !== expectedAnswer.toLowerCase()) {
     throw new Error(
       `Plan Approval questions file must contain exactly [Answer]: ${expectedAnswer || "(blank)"}`,
     );
@@ -2878,7 +4407,7 @@ function planApprovalQuestionEvidence(
   let questions = artifacts.questions;
   let boundSource = plannedSource;
   const changeNotices: string[] = [];
-  if (!options.breakGlass && currentSource !== plannedSource) {
+  if (!options.breakGlass && !sameWorkspaceSource(plannedSource, currentSource)) {
     if (options.batch) {
       throw new Error(`Plan Approval batch source changed; re-fingerprint and re-present every plan. ${PLAN_APPROVAL_BATCH_FALLBACK}`);
     }
@@ -2922,7 +4451,7 @@ function planApprovalQuestionEvidence(
 }
 
 function worktreeApprovalGit(cwd: string, args: string[]): string {
-  const result = spawnSync("git", args, { cwd, encoding: "utf-8", timeout: 10_000 });
+  const result = spawnSync("git", args, { cwd, encoding: "utf-8", timeout: DEFAULT_SUBPROCESS_TIMEOUT_MS });
   if (result.status !== 0) {
     throw new Error(`Worktree approval Git operation refused: ${result.stderr.trim() || args.join(" ")}`);
   }
@@ -3004,33 +4533,36 @@ function approvalWorktreeProvenance(parentDir: string, childDir: string, unit: s
   return { parent, child, repo, intentUuid, hash: hashObject(creation.block) };
 }
 
+// The parent's approval a Unit forks from, read the way generation start reads
+// it (prepareCodeGenerationStart, the one owner of that judgement): the
+// person's current approval, the engine's own plan-approval-off record (the
+// questions file reads "Plan approval off" and the receipt is marked skipped;
+// that is the engine's record, not a label the person wrote, so the file is
+// not re-read for one here), or a lowered fence's continuation of an earlier
+// approval. What the owner refuses, the fork refuses with the owner's reason.
 function parentWorktreeApproval(parentDir: string, unit: string) {
-  const approval = evaluateCodeGenerationApproval(parentDir, { unit });
-  const continuation = approval.ok ? null : codeGenerationContinuation(parentDir, { unit });
-  if (continuation && !continuation.receipt.delegation && !continuation.receipt.override) {
-    const { authority, artifacts, receipt } = continuation;
-    const evidence: PlanApprovalQuestionEvidence = {
-      authority,
-      fingerprint: receipt.fingerprint,
-      questionsPath: artifacts.questionsPath,
-      questionsRelativePath: receipt.questionsFile,
-      questionsSha256: createHash("sha256").update(artifacts.questions, "utf-8").digest("hex"),
-      promptSha256: receipt.promptSha256,
-      plannedSourceSha256: questionsFilePlannedSource(artifacts.questions) ?? UNBINDABLE_FINGERPRINT,
-      changeNotices: [],
-    };
-    return { evidence, receipt, continuing: true };
+  let started: ReturnType<typeof prepareCodeGenerationStart>;
+  try {
+    started = prepareCodeGenerationStart(parentDir, { unit });
+  } catch (error) {
+    throw new Error(`Parent Plan Approval is not current: ${errorMessage(error)}`);
   }
-  const evidence = codeGenerationPlanApprovalQuestionEvidence(
-    parentDir, { unit }, join(codeGenerationRecordDir(parentDir, unit), "code-generation-questions.md"),
-    "Approve Plan", { breakGlass: true },
-  );
-  const receipt = readPlanApprovalReceipt(parentDir, runtimeIdentity(evidence));
-  if (!receipt || receipt.delegation || receipt.override) {
+  const { authority, receipt, continuation } = started;
+  if (receipt.delegation || receipt.override) {
     throw new Error("Worktree execution requires an ordinary protected parent Plan Approval; chained delegation and overrides cannot certify its source.");
   }
-  if (!approval.ok) throw new Error(`Parent Plan Approval is not current: ${approval.reason}`);
-  return { evidence, receipt, continuing: false };
+  const artifacts = continuation?.artifacts ?? codeGenerationApprovalArtifacts(parentDir, authority);
+  const evidence: PlanApprovalQuestionEvidence = {
+    authority,
+    fingerprint: receipt.fingerprint,
+    questionsPath: artifacts.questionsPath,
+    questionsRelativePath: receipt.questionsFile,
+    questionsSha256: createHash("sha256").update(artifacts.questions, "utf-8").digest("hex"),
+    promptSha256: receipt.promptSha256,
+    plannedSourceSha256: questionsFilePlannedSource(artifacts.questions) ?? UNBINDABLE_FINGERPRINT,
+    changeNotices: [],
+  };
+  return { evidence, receipt, continuing: continuation !== null };
 }
 
 /**
@@ -3213,16 +4745,34 @@ function approvedWorktreeSource(
     if (!parentSource || hashObject(approved.receipt) !== discarded.parentReceiptSha256) {
       throw new Error("Discarded worktree Plan Approval changed or current parent source cannot be bound.");
     }
-    return { parentSource, expectedBytes: discarded.expectedBytes };
+    return { parentSource, expectedBytes: discarded.expectedBytes, theirs: serializeSourceListing };
   }
-  if (!parentSource || (!approved.continuing && parentSource.fingerprint !== approved.receipt.certifiedSourceSha256)) {
+  // Worktrees are made from the parent's files, so they must be readable even
+  // when a single-checkout build could go ahead without that record.
+  if (!parentSource) throw new Error(generationSourceUnavailableMessage());
+  // Under a relaxed or off Guard Policy, parent source that moved after Plan
+  // Approval is kept, as on the single-agent path: generation start records it
+  // and says it in one line. An AI-DLC update the person took moves only
+  // AI-DLC's own files, which is no reason to approve the plan again.
+  if (
+    !approved.continuing &&
+    !sameWorkspaceSource(approved.receipt.certifiedSourceSha256, parentSource.fingerprint) &&
+    !guardPolicyAcceptsChanges(parent) &&
+    !onlyAidlcFilesChangedInSwarmStage(parent, CODE_GENERATION_STAGE, parentSource)
+  ) {
     throw new Error("Parent source has changed since Plan Approval or cannot be bound. Re-present and approve the plan against the current parent source.");
   }
+  // AI-DLC's own files are no Unit's source: a worktree need not reproduce
+  // them, so an update the person took need not be committed first.
+  const owned = aidlcOwnedSourceKey(parent);
+  const theirs = (listing: ReadonlyMap<string, string>): string => serializeSourceListing(
+    new Map([...listing].filter(([key]) => !owned(`${repo.repo ?? ""}${key}`))),
+  );
   const prefix = `${repo.repo ?? ""}\0`;
   const expected = new Map([...parentSource.listing]
     .filter(([key]) => key.startsWith(prefix))
     .map(([key, value]) => [key.slice(prefix.length - 1), value]));
-  return { parentSource, expectedBytes: serializeSourceListing(expected) };
+  return { parentSource, expectedBytes: theirs(expected), theirs };
 }
 
 /**
@@ -3243,7 +4793,7 @@ export function validateCodeGenerationForkApproval(
   }
   const discarded = discardedSha256 === undefined
     ? null : discardedWorktreeApproval(parent, unit, repoCwd, repoName, discardedSha256);
-  const { expectedBytes } = approvedWorktreeSource(parent, approved, repo, discarded);
+  const { expectedBytes, theirs } = approvedWorktreeSource(parent, approved, repo, discarded);
   if (discarded) {
     const base = worktreeApprovalGit(repo.cwd, ["rev-parse", "--verify", "--end-of-options", `${baseCommit}^{commit}`]);
     if (base !== discarded.commit) {
@@ -3253,13 +4803,13 @@ export function validateCodeGenerationForkApproval(
   }
   const parentHead = worktreeApprovalGit(repo.cwd, ["rev-parse", "--verify", "HEAD^{commit}"]);
   const committed = gitCommitSourceListing(repo.cwd, parentHead, repo.repo === null);
-  if (!committed || serializeSourceListing(committed) !== expectedBytes) {
+  if (!committed || theirs(committed) !== expectedBytes) {
     throw new Error("Approved parent source is not committed. Commit the already-approved parent source before prepare, then retry. No child was created and no parent commit was made.");
   }
   const base = worktreeApprovalGit(repo.cwd, ["rev-parse", "--verify", "--end-of-options", `${baseCommit}^{commit}`]);
   const baseSource = gitCommitSourceListing(repo.cwd, base, repo.repo === null);
   if (!baseSource) throw new Error("Selected worktree base source cannot be reproduced. Choose a committed base before prepare.");
-  if (serializeSourceListing(baseSource) === expectedBytes) return;
+  if (theirs(baseSource) === expectedBytes) return;
   try {
     worktreeApprovalGit(repo.cwd, ["merge-base", "--is-ancestor", base, parentHead]);
   } catch {
@@ -3273,11 +4823,11 @@ function worktreeApprovalTransfer(parentDir: string, childDir: string, unit: str
   const discarded = discardedSha256 === undefined ? null : discardedWorktreeApproval(
     provenance.parent, unit, provenance.repo.cwd, provenance.repo.repo, discardedSha256,
   );
-  const { parentSource, expectedBytes } = approvedWorktreeSource(provenance.parent, approved, provenance.repo, discarded);
+  const { parentSource, expectedBytes, theirs } = approvedWorktreeSource(provenance.parent, approved, provenance.repo, discarded);
   const childSource = workspaceSourceState(provenance.child);
   if (!childSource) throw new Error("Worktree source cannot be bound. Repair its source boundary before retrying.");
   let syncCommit: string | null = null;
-  if (serializeSourceListing(childSource.listing) !== expectedBytes) {
+  if (theirs(childSource.listing) !== expectedBytes) {
     if (discarded) {
       throw new Error("Recreated worktree source differs from the discarded approval's immutable baseline. Nothing was changed.");
     }
@@ -3288,7 +4838,7 @@ function worktreeApprovalTransfer(parentDir: string, childDir: string, unit: str
     }
     const parentHead = worktreeApprovalGit(provenance.repo.cwd, ["rev-parse", "HEAD"]);
     const committed = gitCommitSourceListing(provenance.repo.cwd, parentHead, provenance.repo.repo === null);
-    if (!committed || serializeSourceListing(committed) !== expectedBytes) {
+    if (!committed || theirs(committed) !== expectedBytes) {
       throw new Error("Clean worktree needs approved parent source that is not committed. Commit the already-approved parent source, then retry; the worktree was preserved.");
     }
     try {
@@ -3344,7 +4894,9 @@ export function bindCodeGenerationWorktreeApproval(
     // Some preserved, approved source is dirty relative to the child's HEAD.
     // Such a delegation remains valid but cannot furnish an immutable discard
     // recovery base; capture will simply return no optional approval fields.
-    const baselineCommit = committed && serializeSourceListing(committed) === current.expectedBytes
+    // The baseline is the child's own listing, AI-DLC's files included.
+    const baselineCommit = committed &&
+      serializeSourceListing(committed) === serializeSourceListing(current.childSource.listing)
       ? childHead : undefined;
     const archive = join(recordDir(current.child)!, ".aidlc-plan-transfers", randomUUID());
     mkdirSync(archive, { recursive: true });
@@ -3457,6 +5009,7 @@ export function readCodeGenerationWorktreeSourceBaseline(childDir: string, unit:
 export function evaluateCodeGenerationApproval(
   projectDir: string,
   target: CodeGenerationTarget,
+  issued?: CodeGenerationIssuance,
 ): CodeGenerationApproval {
   let normalizedUnit: string | null = null;
   const empty: CodeGenerationApproval = {
@@ -3477,7 +5030,7 @@ export function evaluateCodeGenerationApproval(
     const normalizedTarget = normalizeCodeGenerationTarget(target);
     normalizedUnit = normalizedTarget.unit;
     empty.unit = normalizedUnit;
-    const authority = resolveCodeGenerationAuthority(projectDir, normalizedTarget);
+    const authority = resolveCodeGenerationAuthority(projectDir, normalizedTarget, issued);
     empty.directiveEpoch = authority.directiveEpoch;
     const questionsPath = join(authority.stageDir, "code-generation-questions.md");
     const recordedFingerprint = existsSync(questionsPath)
@@ -3485,6 +5038,7 @@ export function evaluateCodeGenerationApproval(
     const candidate = recordedFingerprint
       ? readPlanApprovalReceipt(projectDir, { targetId: authority.targetId, runFloor: authority.runFloor, fingerprint: recordedFingerprint })
       : null;
+    if (candidate?.skipped !== undefined) empty.skipped = true;
     // A worker executes the parent's approved contract, including for a sibling
     // repository that does not carry the workspace's methodology files.
     const contractProject = candidate?.delegation
@@ -3517,7 +5071,7 @@ export function evaluateCodeGenerationApproval(
       candidate.choice === "Approve Plan" && runtimeIdentityMatches(candidate, recordedIdentity) &&
       candidate.status !== "generation" && candidate.override === undefined
       ? workspaceSourceState(projectDir) : undefined;
-    if (currentSource === null) {
+    if (currentSource === null && !codeGenerationBuildsWithoutSource(projectDir, target, candidate?.skipped !== undefined)) {
       empty.executionFailure = generationSourceUnavailableMessage();
       empty.reason = empty.executionFailure;
       return empty;
@@ -3531,7 +5085,8 @@ export function evaluateCodeGenerationApproval(
       return empty;
     }
     if (artifacts.contractHash === null) {
-      empty.reason = "code-generation-plan.md has no valid ## Testing Contract JSON block";
+      empty.reason = testingContractDefectReason(artifacts.plan) ??
+        "code-generation-plan.md has no valid ## Testing Contract JSON block";
       return empty;
     }
     if (!usableTestingContract(parseTestingContract(artifacts.plan))) {
@@ -3544,18 +5099,25 @@ export function evaluateCodeGenerationApproval(
       return empty;
     }
     if (!empty.approved) {
-      empty.reason = "Plan Approval is not explicitly answered Approve Plan";
+      // An answered section under the wrong heading reads as unanswered; say so.
+      // Otherwise the step is `next`, whatever it does with the plan: it asks the
+      // person, or with plan approval off for this work it builds without asking.
+      // The refusal that prints this reason says which; the reason itself stays
+      // true under both, so it never tells the agent the person will be asked.
+      empty.reason = artifacts.questions.trim() && !latestPlanApproval(artifacts.questions).found
+        ? missingPlanApprovalFingerprintReason(artifacts.questions)
+        : "the plan is not approved yet; run next";
       return empty;
     }
     empty.fingerprintValid =
       artifacts.expectedFingerprint !== null &&
       artifacts.recordedFingerprint === artifacts.expectedFingerprint;
     if (!empty.fingerprintValid) {
-      empty.reason =
-        artifacts.recordedFingerprint !== null &&
-          !approvalFingerprintIsCurrentFormat(artifacts.recordedFingerprint)
-          ? "the recorded Plan Approval fingerprint was written under an earlier format; re-run the fingerprint command, re-present the plan, and approve again"
-          : "the Plan Approval fingerprint does not match the active intent, target, stage attempt, plan, test instructions, and Testing Contract; re-run the fingerprint command, re-present the plan, and approve again";
+      empty.reason = artifacts.recordedFingerprint === null
+        ? missingPlanApprovalFingerprintReason(artifacts.questions)
+        : !approvalFingerprintIsCurrentFormat(artifacts.recordedFingerprint)
+          ? "the recorded Plan Approval was written under an earlier format; run next to ask the person to approve the plan again"
+          : "the plan, test instructions, or Testing Contract changed since the person approved them (or the approval is for another target or stage attempt); run next to ask the person again";
       return empty;
     }
     // The raw questions-file digest is provenance on the audit row, not part of
@@ -3582,56 +5144,37 @@ export function evaluateCodeGenerationApproval(
       violation?.version === 1 &&
       violation.markerRevision === authority.markerRevision
     ) {
-      empty.reason =
-        `legacy Plan Approval authority was poisoned by unsupported write target "${violation.target}"`;
+      // The target is a file name from the workspace, so it stays out of the
+      // refusal: the way on is the same whatever the file was.
+      empty.reason = "legacy Plan Approval authority was poisoned by an unsupported write target";
       return empty;
     }
     const receipt = readPlanApprovalReceipt(projectDir, identity);
     if (receipt?.delegation) {
       if (hashObject(receipt) !== hashObject(candidate)) throw new Error("Worktree approval changed while reading.");
     } else if (receipt?.batch) assertPlanApprovalBatchCurrent(projectDir, receipt);
-    // Source that moved after the receipt certified it is the governed drift:
-    // strict retires the approval until the human approves again; relaxed keeps
-    // it current (generation start records the change and re-baselines the
-    // receipt). This evaluation reads and never writes, so it only judges. A
-    // break-glass receipt is bound to content and attempt only, so its source
-    // is never compared: the human already accepted that the source could not
-    // be certified when they typed the override.
-    let sourceDrift: string | null = null;
+    // Source that moved after the receipt certified it never retires the
+    // approval: the approval is about the plan, and generation start records
+    // the move as one notice line and re-baselines the receipt. Only a source
+    // that cannot be read at all stops the build, because then nothing can say
+    // what it starts from. A break-glass receipt is bound to content and
+    // attempt only, so its source is never read here.
     if (
       receipt !== null &&
       receipt.status !== "generation" &&
-      receipt.override === undefined
+      receipt.override === undefined &&
+      (currentSource ?? workspaceSourceState(projectDir)) === null &&
+      !codeGenerationBuildsWithoutSource(projectDir, target, receipt.skipped !== undefined)
     ) {
-      const current = currentSource ?? workspaceSourceState(projectDir);
-      if (current === null) {
-        empty.executionFailure = generationSourceUnavailableMessage();
-        empty.reason = empty.executionFailure;
-        return empty;
-      }
-      if (current.fingerprint !== receipt.certifiedSourceSha256) {
-        const judged = judgePlanSourceDrift(
-          projectDir,
-          normalizedUnit,
-          receipt.certifiedSourceSha256,
-          current,
-          false,
-        );
-        if ("refusal" in judged) sourceDrift = judged.refusal.message;
-      }
+      empty.executionFailure = generationSourceUnavailableMessage();
+      empty.reason = empty.executionFailure;
+      return empty;
     }
-    const sourceCurrent = receipt !== null && sourceDrift === null;
     empty.receiptValid =
       receipt !== null &&
       runtimeIdentityMatches(receipt, identity) &&
-      receipt.choice === "Approve Plan" &&
-      sourceCurrent;
+      receipt.choice === "Approve Plan";
     if (!empty.receiptValid) {
-      if (receipt !== null && sourceDrift !== null) {
-        empty.reason = sourceDrift;
-        empty.sourceDrift = true;
-        return empty;
-      }
       // Distinguish "never approved" from "approved in an attempt that has since
       // ended". The second is the case a redo jump or a rejected gate produces,
       // and it has a different instruction.
@@ -3642,8 +5185,8 @@ export function evaluateCodeGenerationApproval(
         authority.runFloor,
       );
       empty.reason = stale.length > 0
-        ? "the Plan Approval receipt for this target belongs to an earlier stage attempt; present the plan again and approve it for the current attempt"
-        : "no current protected Plan Approval receipt matches this prompt, session response, target, stage attempt, and plan content";
+        ? "the Plan Approval receipt for this target belongs to an earlier stage attempt; run next to ask the person to approve the plan for the current attempt"
+        : "no current Plan Approval receipt matches this question, target, stage attempt, and plan content; run next to ask the person to approve the plan";
       return empty;
     }
     return {
@@ -3651,6 +5194,7 @@ export function evaluateCodeGenerationApproval(
       ok: true,
       reason: "approved",
       ...(receipt?.override !== undefined ? { override: true as const } : {}),
+      ...(receipt?.skipped !== undefined ? { skipped: true as const } : {}),
     };
   } catch (error) {
     return {
@@ -3662,18 +5206,22 @@ export function evaluateCodeGenerationApproval(
 }
 
 /** Validate a target while the caller holds both generation authority locks. */
-function prepareCodeGenerationStart(projectDir: string, target: CodeGenerationTarget) {
-  const approval = evaluateCodeGenerationApproval(projectDir, target);
+function prepareCodeGenerationStart(projectDir: string, target: CodeGenerationTarget, issued?: CodeGenerationIssuance) {
+  refuseWhileRulesArrive(projectDir);
+  const approval = evaluateCodeGenerationApproval(projectDir, target, issued);
   if (approval.executionFailure) throw new Error(approval.executionFailure);
-  const continuation = approval.ok ? null : codeGenerationContinuation(projectDir, target);
+  const continuation = approval.ok ? null : codeGenerationContinuation(projectDir, target, issued);
   if ((!approval.ok || !approval.approvalFingerprint) && !continuation) {
-    if (approval.sourceDrift) throw new PlanApprovalSourceDriftError(approval.reason);
     throw new Error(approval.reason || "Code Generation requires Plan Approval");
   }
-  const authority = continuation?.authority ?? resolveCodeGenerationAuthority(projectDir, target);
+  const authority = continuation?.authority ?? resolveCodeGenerationAuthority(projectDir, target, issued);
   const receiptKey: PlanApprovalReceiptKey = {
     targetId: authority.targetId,
-    runFloor: authority.runFloor,
+    // The receipt a continuation builds from is its own: for an approval the
+    // person's change request carried into this attempt, that is the attempt
+    // their rejection closed. Every other continuation's receipt is at this
+    // attempt's own floor, so this reads the same key as before.
+    runFloor: continuation?.receipt.runFloor ?? authority.runFloor,
     fingerprint: continuation?.receipt.fingerprint ?? approval.approvalFingerprint!,
   };
   const receipt = readPlanApprovalReceipt(projectDir, receiptKey);
@@ -3688,27 +5236,55 @@ function publishCodeGenerationStart(
   prepared: ReturnType<typeof prepareCodeGenerationStart>,
   options: { recordContinuation?: boolean },
   originals: PlanApprovalRuntimeReceipt[],
+  pickUp: boolean,
 ): string[] {
   const { authority, receipt, continuation } = prepared;
+  if (continuation) recordContinuedStaleContract(projectDir, continuation);
   const changeNotices: string[] = continuation && options.recordContinuation !== false
-    ? [recordCodeGenerationContinuation(projectDir, continuation, "begin")] : [];
+    ? recordCodeGenerationContinuation(projectDir, continuation, "begin") : [];
   if (receipt.status === "generation") return changeNotices;
   originals.push(receipt);
+  // A lowered fence building a plan edited after its approval: the receipt
+  // keeps the content the build started on, so an interrupted build of it picks
+  // up (see "Picking up an interrupted build"). A swarm, a worktree delegation
+  // and a batch keep their own continuation rule.
+  const started = pickUp && continuation && !receipt.batch
+    ? buildContentFingerprint(continuation.artifacts.plan, continuation.artifacts.instructions, authority) : null;
+  const startedOn = started !== null && started !== receipt.fingerprint ? { startedFingerprint: started } : {};
   if (receipt.override !== undefined) {
     // A break-glass receipt is bound to content and attempt only. There is
     // no certified source to compare or re-certify, and no race window to
     // close, so the generation boundary is published as the receipt stands.
     // This is the one place an override could have been downgraded to
     // "approve again": it is not.
-    writePlanApprovalReceipt(projectDir, { ...receipt, status: "generation" });
+    writePlanApprovalReceipt(projectDir, { ...receipt, ...startedOn, status: "generation" });
     return changeNotices;
   }
   const stateBefore = workspaceSourceState(projectDir);
   const sourceBefore = stateBefore?.fingerprint ?? null;
   if (sourceBefore === null) {
-    throw new Error(generationSourceUnavailableMessage());
+    if (!codeGenerationBuildsWithoutSource(projectDir, { unit: authority.unit }, receipt.skipped !== undefined)) {
+      throw new Error(generationSourceUnavailableMessage());
+    }
+    // Nothing to compare at the start or after it: the build begins from the
+    // files as they are, said in one line.
+    writePlanApprovalReceipt(projectDir, {
+      ...receipt,
+      ...startedOn,
+      certifiedSourceSha256: UNBINDABLE_FINGERPRINT,
+      status: "generation",
+    });
+    return [...changeNotices, buildWithoutSourceNotice()];
   }
-  if (sourceBefore !== receipt.certifiedSourceSha256) {
+  const moved = !sameWorkspaceSource(receipt.certifiedSourceSha256, sourceBefore);
+  if (
+    moved && stateBefore !== null &&
+    onlyAidlcFilesMovedSinceApproval(projectDir, receipt.certifiedSourceSha256, stateBefore)
+  ) {
+    // An AI-DLC update the person took moved only AI-DLC's own files: no change
+    // to record or say. The source certified below keeps its listing.
+    keepWorkspaceSourceSnapshot(projectDir, stateBefore);
+  } else if (moved) {
     // A raised strict fence refuses and KEEPS the receipt: deleting the human's recorded
     // decision because the workspace moved turned a recoverable drift into
     // a state with no way back, and a fresh approval re-baselines the
@@ -3722,6 +5298,7 @@ function publishCodeGenerationStart(
       stateBefore,
       true,
       continuation !== null,
+      true,
     );
     if ("refusal" in judged) throw judged.refusal;
     const recordedNotices = recordAcceptedChanges(projectDir, [judged.accepted]);
@@ -3736,6 +5313,7 @@ function publishCodeGenerationStart(
   // guard nor directive publication can retire this receipt mid-start.
   writePlanApprovalReceipt(projectDir, {
     ...receipt,
+    ...startedOn,
     certifiedSourceSha256: sourceBefore,
     status: "generation",
   });
@@ -3745,7 +5323,7 @@ function publishCodeGenerationStart(
   if (publicationBarrier && (!barrierTarget || barrierTarget === authority.targetId)) {
     writeFileSync(`${publicationBarrier}.published`, "published\n", "utf-8");
     const waitCell = new Int32Array(new SharedArrayBuffer(4));
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + DEFAULT_SUBPROCESS_TIMEOUT_MS;
     while (!existsSync(`${publicationBarrier}.release`)) {
       if (Date.now() >= deadline) {
         throw new Error(
@@ -3756,11 +5334,15 @@ function publishCodeGenerationStart(
     }
   }
   const sourceAfter = workspaceSourceFingerprint(projectDir);
-  if (sourceAfter === null || sourceAfter !== sourceBefore) {
+  if (
+    (sourceAfter === null || sourceAfter !== sourceBefore) &&
+    !codeGenerationBuildsWithoutSource(projectDir, { unit: authority.unit }, receipt.skipped !== undefined)
+  ) {
     // Revert the generation boundary rather than delete the approval: the
     // human's decision is still a fact, only the start is not. This is the
-    // race window, not the governed drift, so both Change Control values
-    // ask for the step again.
+    // race window, not the governed drift, so strict asks for the step again.
+    // With the plan-approval check lowered a file that moves during the start
+    // is the same accepted change as one that moved before it.
     throw new Error(
       "Source files changed while code generation was starting. Retry the step.",
     );
@@ -3773,24 +5355,41 @@ export function beginCodeGenerationBatch(
   projectDir: string,
   targets: CodeGenerationTarget[],
   options: { recordContinuation?: boolean } = {},
+  issued?: CodeGenerationIssuance,
 ): string[] {
   if (targets.length === 0) throw new Error("Code Generation requires an execution target");
   return withAuditLock(projectDir, () =>
     withActiveDirectiveLock(projectDir, () => {
       const selected = [...new Map(targets.map((target) => [codeGenerationTargetId(target), target])).values()];
-      const prepared = selected.map((target) => prepareCodeGenerationStart(projectDir, target));
-      const needsSource = prepared.some(({ receipt }) => receipt.status !== "generation" && receipt.override === undefined);
+      const prepared = selected.map((target) => prepareCodeGenerationStart(projectDir, target, issued));
+      const needsSource = prepared.some(({ authority, receipt }) =>
+        receipt.status !== "generation" && receipt.override === undefined &&
+        !codeGenerationBuildsWithoutSource(projectDir, { unit: authority.unit }, receipt.skipped !== undefined));
       const sourceBefore = needsSource ? workspaceSourceFingerprint(projectDir) : null;
       if (needsSource && sourceBefore === null) throw new Error(generationSourceUnavailableMessage());
       const originals: PlanApprovalRuntimeReceipt[] = [];
       const notices: string[] = [];
+      const swarm = underSwarmDirective(projectDir);
       try {
         for (const target of selected) {
           // Files can change independently of the engine locks. Recheck the
           // target immediately before its publication as well as at preflight.
-          notices.push(...publishCodeGenerationStart(
-            projectDir, prepareCodeGenerationStart(projectDir, target), options, originals,
-          ));
+          const started = prepareCodeGenerationStart(projectDir, target, issued);
+          // A fresh build (receipt approved, not yet generation) starts with its
+          // steps unticked, so the ticks a later resume reads are this build's
+          // own (see "Picking up an interrupted build"). They are cleared before
+          // the start is published. A swarm batch and a worktree delegation keep
+          // their own continuation rule.
+          const pickUp = started.receipt.delegation === undefined && !swarm;
+          // An approval the person's change request carried into this attempt
+          // was already spent by the build their rejection closed, so its
+          // receipt stands at `generation` with that build's ticks on the plan.
+          // Those ticks are the previous attempt's progress, not this build's:
+          // the revised plan starts its steps fresh, as a new approval does.
+          if ((started.receipt.status !== "generation" || started.continuation?.carried) && pickUp) {
+            clearPlanFileTicks(projectDir, started.authority.stageDir);
+          }
+          notices.push(...publishCodeGenerationStart(projectDir, started, options, originals, pickUp));
         }
         if (needsSource && workspaceSourceFingerprint(projectDir) !== sourceBefore) {
           throw new Error("Source files changed while code generation was starting. Retry the step.");
@@ -3821,8 +5420,9 @@ export function beginCodeGeneration(
   projectDir: string,
   target: CodeGenerationTarget,
   options: { recordContinuation?: boolean } = {},
+  issued?: CodeGenerationIssuance,
 ): string[] {
-  return beginCodeGenerationBatch(projectDir, [target], options);
+  return beginCodeGenerationBatch(projectDir, [target], options, issued);
 }
 
 function flagValue(args: string[], name: string): string | undefined {
@@ -3832,7 +5432,7 @@ function flagValue(args: string[], name: string): string | undefined {
 
 function targetFromArgs(
   args: string[],
-  subcommand: "fingerprint" | "verify" | "begin" | "brief",
+  subcommand: "fingerprint" | "verify" | "begin" | "brief" | "restore",
 ): CodeGenerationTarget {
   const unitIndex = args.indexOf("--unit");
   const stageLevel = args.includes("--stage-level");
@@ -3850,10 +5450,37 @@ function targetFromArgs(
   throw new Error(`${subcommand} requires exactly one of --unit <unit> or --stage-level`);
 }
 
-export function main(argv: string[]): void {
-  const subcommand = argv.find((arg) =>
-    ["resolve", "render", "fingerprint", "verify", "begin", "brief"].includes(arg)
+// What the human-turn hook recorded for the pending Plan Approval question,
+// as the same notice line the hook adds. Several harnesses never show the
+// conductor that line, so this read gives them the same next step.
+function recordedPlanApprovalReply(projectDir: string, session: string): string {
+  const challenge = readPlanApprovalChallenge(projectDir, session);
+  if (!challenge) {
+    return `AIDLC Plan Approval: no Plan Approval question is pending for session "${session}". ` +
+      runtimeSessionHint(projectDir);
+  }
+  const response = readPlanApprovalResponse(projectDir, session);
+  if (response?.challengeId === challenge.challengeId) {
+    return "AIDLC Plan Approval: the person replied to this question. Read what they said, do what they " +
+      "asked, and record the choice they made.";
+  }
+  return "AIDLC Plan Approval: the person has not replied to this question yet. End the turn and wait for " +
+    "their reply.";
+}
+
+function replySession(projectDir: string, argv: string[]): string {
+  const explicit = flagValue(argv, "--session")?.trim();
+  if (explicit) return explicit;
+  const resolved = resolveInvokingSessionId(projectDir);
+  if (resolved) return resolved;
+  throw new Error(
+    "reply requires --session <id> from the invoking SessionStart context; it could not be auto-resolved. " +
+      runtimeSessionHint(projectDir),
   );
+}
+
+export function main(argv: string[]): void {
+  const subcommand = argv.find((arg) => (TESTING_POSTURE_SUBCOMMANDS as readonly string[]).includes(arg));
   const projectDir = resolveProjectDir(flagValue(argv, "--project-dir"));
   try {
     switch (subcommand) {
@@ -3864,8 +5491,15 @@ export function main(argv: string[]): void {
         process.stdout.write(renderTestingContract(resolveTestingPosture(projectDir)));
         return;
       case "fingerprint": {
+        if (planApprovalAskIsOpen(projectDir)) throw new Error(PLAN_APPROVAL_ASKED_BY_ENGINE);
+        // Only the retired strict drift question ever emitted --reapprove; an agent
+        // repeating it from memory gets the route that works now.
+        if (argv.includes("--reapprove")) {
+          throw new Error(
+            "--reapprove is retired: the engine asks for Plan Approval again when the plan changed. Run next.",
+          );
+        }
         const target = targetFromArgs(argv, "fingerprint");
-        const reapprove = argv.includes("--reapprove");
         const authority = resolveCodeGenerationAuthority(projectDir, target);
         const approval = evaluateCodeGenerationApproval(projectDir, target);
         const stageDir = authority.stageDir;
@@ -3882,10 +5516,9 @@ export function main(argv: string[]): void {
         const standing = questions !== null && questionsFileApproved(questions)
           ? questions
           : null;
-        if (standing !== null && !reapprove) {
+        if (standing !== null) {
           throw new Error(
-            "reset the Plan Approval [Answer]: to blank before regenerating its " +
-              "fingerprint, or pass --reapprove to withdraw the standing approval first",
+            "reset the Plan Approval [Answer]: to blank before regenerating its fingerprint",
           );
         }
         const embedded = parseTestingContract(plan);
@@ -3899,21 +5532,6 @@ export function main(argv: string[]): void {
               "plan Testing Contract does not match the current effective posture",
           );
         }
-        if (standing !== null) {
-          // Only --reapprove reaches here with a standing approval. The strict
-          // drift ask's approve-again remedy is one move: the human selects it,
-          // the conductor runs this exact command. Withdrawing the approval here
-          // (instead of asking the conductor to edit the file first) is what
-          // makes the first attempt succeed. Not audited as its own row: the
-          // re-approval that follows records the fresh decision.
-          writeFileSync(questionsPath, withdrawPlanApproval(standing));
-          console.error(JSON.stringify({
-            note:
-              "Plan Approval [Answer]: reset to blank; the earlier approval is " +
-              "withdrawn. Record both tags below in the Plan Approval section and " +
-              "re-present Plan Approval.",
-          }));
-        }
         // Print the two tag lines the Plan Approval section must carry, ready to
         // copy: the content fingerprint, and the workspace source this plan was
         // written against. Recording the source here is what makes drift between
@@ -3923,17 +5541,24 @@ export function main(argv: string[]): void {
         const plannedState = workspaceSourceState(projectDir);
         keepWorkspaceSourceSnapshot(projectDir, plannedState);
         const plannedSource = plannedState?.fingerprint ?? UNBINDABLE_FINGERPRINT;
-        console.log(
-          `[Approval Fingerprint]: ${
-            approvalFingerprint(
-              plan,
-              instructions,
-              current.contract_sha256,
-              authority,
-            )
-          }`,
+        const fingerprint = approvalFingerprint(
+          plan,
+          instructions,
+          current.contract_sha256,
+          authority,
         );
+        console.log(`[Approval Fingerprint]: ${fingerprint}`);
         console.log(`[Planned Source]: ${plannedSource}`);
+        if (questions === null || !latestPlanApproval(questions).found) {
+          // Stdout stays the two tag lines; the section they belong in rides on
+          // stderr, because a heading carrying the question text is not read.
+          console.error(JSON.stringify({
+            note:
+              "code-generation-questions.md has no Plan Approval section yet. Write the section below into it; " +
+              "keep the heading exactly `## Plan Approval` (the question text is not the heading).",
+            section: planApprovalSectionSkeleton(fingerprint, plannedSource),
+          }));
+        }
         if (plannedState === null) {
           // The tag stays machine-readable; the reason rides on stderr so the
           // conductor can relay which budget or path failed before presenting.
@@ -3998,9 +5623,15 @@ export function main(argv: string[]): void {
         process.stdout.write(assembled.brief);
         return;
       }
+      case "reply":
+        console.log(recordedPlanApprovalReply(projectDir, replySession(projectDir, argv)));
+        return;
+      case "restore":
+        console.log(restoreApprovedPlan(projectDir, targetFromArgs(argv, "restore")));
+        return;
       default:
         throw new Error(
-          `Unknown subcommand: ${subcommand ?? "(none)"}. Valid: resolve, render, fingerprint, verify, begin, brief`,
+          `Unknown subcommand: ${subcommand ?? "(none)"}. Valid: resolve, render, fingerprint, verify, begin, brief, reply, restore`,
         );
     }
   } catch (error) {

@@ -1,6 +1,0 @@
-This distribution bundles third-party software. Each component keeps its own licence file in its folder.
-
-- cfworker-json-schema/  @cfworker/json-schema 4.1.1, MIT, Copyright (c) 2019 Jeremy Danyow
-
-Patterns borrowed (no code copied): OpenTelemetry GenAI semantic conventions (span and attribute names, Apache-2.0 spec);
-gitleaks default rule ideas (MIT) for secret patterns; Agent Plugins 1.0.0 manifest shape (Apache-2.0 spec).

@@ -1,0 +1,51 @@
+'use strict';
+
+// Compliance, proven by code before any pull request opens. Seven checks; all must pass.
+
+const path = require('node:path');
+const c = require('./common');
+const audit = require('./audit');
+const integrity = require('./integrity');
+const tokens = require('./tokens');
+
+function run(r) {
+  const R = `results/${r.runId}`;
+  const out = [];
+  const add = (name, ok, detail) => out.push({ name, ok, detail });
+
+  const chain = audit.verify();
+  add('audit chain', chain.ok, chain.detail);
+
+  const gates = c.readJson(path.join(c.runDir(r.runId), 'gates.json'), {});
+  const g1 = gates.G1;
+  add('people passed the gates', !!(g1 && g1.status === 'approved' && g1.approvedBy && g1.approvedBy !== r.requester), g1 ? `G1 approved by ${g1.approvedBy} (${g1.via})` : 'G1 not approved');
+
+  const before = r.plan.stages.slice(0, r.plan.stages.findIndex((s) => s.id === 'compliance'));
+  const notDone = before.filter((s) => r.stageStatus[s.id] !== 'done').map((s) => s.id);
+  const checks = c.readJson(path.join(c.runDir(r.runId), 'checks.json'), {});
+  const testRun = c.readJson(path.join(c.runDir(r.runId), 'test-run.json'), {});
+  const testsOk = checks.ok && testRun.e2e && testRun.e2e.ok && testRun.unit && testRun.unit.pass === testRun.unit.total;
+  add('required stages done', notDone.length === 0 && testsOk, notDone.length ? `not done: ${notDone.join(', ')}` : `${before.length} stages done; checks and tests passed`);
+
+  const evidence = ['requirements.md', 'test-cases.md', 'traceability.json', 'test-results.md', 'review-notes.md', 'pr-description.md', 'pr-comment.md'];
+  const missing = evidence.filter((f) => !c.exists(`${R}/${f}`));
+  const ledger = tokens.load(r.runId);
+  const unmetered = r.plan.stages.filter((s) => s.mode === 'model' && r.stageStatus[s.id] === 'done' && !(ledger.stages[s.id] && ledger.stages[s.id].doneAt)).map((s) => s.id);
+  add('evidence complete', !missing.length && !unmetered.length, missing.length || unmetered.length ? `missing: ${[...missing, ...unmetered.map((s) => `token record for ${s}`)].join(', ')}` : `${evidence.length} deliverables and a token record for every agent stage`);
+
+  const integ = integrity.check();
+  add('framework integrity', integ.ok, integ.detail);
+
+  const refusals = audit.count((x) => x.kind === 'tool.refused' && x.run === r.runId);
+  add('policy held', checks.results ? checks.results.filter((x) => ['secrets', 'policy scan'].includes(x.name)).every((x) => x.ok) : false, `no secrets or policy hits in the change; ${refusals} agent call(s) refused by the guard and recorded`);
+
+  const writers = r.plan.stages.filter((s) => ['build', 'test-finish'].includes(s.id)).map((s) => s.agent);
+  const reviewer = (r.plan.stages.find((s) => s.id === 'review') || {}).agent;
+  add('separation of duties', !!reviewer && !writers.includes(reviewer) && !!g1 && g1.approvedBy !== r.requester, `written by ${[...new Set(writers)].join(', ')}, reviewed by ${reviewer}, approved by ${g1 ? g1.approvedBy : '-'} (requester: ${r.requester})`);
+
+  const ok = out.every((x) => x.ok);
+  c.writeJson(path.join(c.runDir(r.runId), 'compliance.json'), { at: c.now(), ok, checks: out });
+  return { ok, checks: out };
+}
+
+module.exports = { run };

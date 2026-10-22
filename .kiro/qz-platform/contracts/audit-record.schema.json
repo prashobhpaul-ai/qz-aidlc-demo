@@ -1,7 +1,0 @@
-{ "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "qz-platform/audit-record/1.0.0", "title": "QualiZeal platform audit record", "type": "object",
-  "required": ["seq", "ts", "prev", "hash", "event"], "properties": {
-    "seq": { "type": "integer", "minimum": 1 }, "ts": { "type": "string" }, "prev": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "event": { "type": "string" }, "gen_ai.operation.name": { "type": "string" }, "gen_ai.agent.name": { "type": "string" }, "gen_ai.tool.name": { "type": "string" },
-    "decision": { "enum": ["allow", "block", "ask", "unverifiable", "off", "error"] }, "rules": { "type": "array", "items": { "type": "string" } }, "warn": { "type": "array", "items": { "type": "string" } },
-    "args_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "preview": { "type": "string", "maxLength": 200 }, "actor": { "type": "string" }, "workItem": { "type": "string" }, "error": { "type": "string" }, "stage": { "type": "string" }, "note": { "type": "string" } },
-  "additionalProperties": false }

@@ -1,7 +1,7 @@
 # Question Rendering — Kiro IDE harness annex
 
 This file defines how THIS harness renders the structured questions that
-`aidlc-common/protocols/stage-protocol.md` § "Structured questions" requires.
+`.kiro/aidlc-common/protocols/stage-protocol.md` section "Structured questions" requires.
 The protocol and stage files are harness-neutral: they say *present a
 structured question* and carry a fenced ` ```question ` spec block. This annex
 is the one place that binds that contract to a concrete mechanism.
@@ -30,7 +30,9 @@ body.
 This applies to **every** structured-question site, including but not limited to:
 
 - approval gates (every stage completion);
-- the questions interaction-mode choice (Guide me / I'll edit the file / Chat);
+- the questions interaction-mode choice (Guide me / I'll edit the file / Chat),
+  when the step asks for it (otherwise say the step's notice and take the
+  questions the way it says; stage-protocol.md §3 Step 2);
 - the ladder prompt (autonomy mode after the walking skeleton);
 - halt-and-ask on Bolt failure (Retry / Skip / Abort);
 - consolidated-summary confirmation before artifact generation;
@@ -75,8 +77,8 @@ Reply with a number (or just tell me).
 ## Canonical interaction-mode rendering
 
 The interaction-mode question is the most common three-option spec and MUST
-render with the synthesized Other escape as visible option `4`. Render it like
-this:
+render with the synthesized Other escape as visible option `4`. It is asked only
+when the step asks for it. Render it like this:
 
 ```
 **Questions** — I've created [N] questions at `[file path]`. How would you like to answer them?
@@ -107,38 +109,23 @@ remapped to the final number; do not synthesize another row. A prose mention,
 tip, or instruction about Other outside the numbered list never satisfies this
 invariant.
 
-## Engine-emitted ask directives
+## Questions AI-DLC asks
 
-An engine `ask` directive is already the routing decision. Do not run another
-query, inspect intent state, add a recommendation, or replace it with a newly
-derived question before rendering. Untyped asks use `directive.question`; the
-typed exception uses the engine-authored numbered field below. This prose-only
-path is the compatibility contract for older and newer Kiro IDE versions.
+A question AI-DLC asks arrives rendered: the prompt, the numbered choices, the
+Other line and the reply hint. Print it as given and END THE TURN. Do not
+re-derive it from the question's text, paraphrase it, remove its numbers,
+collapse its choices into Yes/No, add a recommendation, or run another tool or
+read state first: the question is the routing decision already.
 
-Every engine-ask render is invalid until its final displayed option is the next
-number followed by `**Other** — describe what you want instead`. A trailing
-sentence such as "or tell me" is not the Other option and must not replace it.
+Every such render is invalid until its final displayed option is the next
+number followed by `**Other** — describe what you want instead`. A trailing sentence such as "or tell
+me" is not the Other option and must not replace it.
 
-For `ask_type: "new-work-routing"`, do not derive a rendering from
-`directive.question`. Print `directive.numbered_prose_question` verbatim and END
-THE TURN. The engine-authored field already contains the prompt, options 1-3,
-`4. **Other** — describe what you want instead`, and the reply hint. Do not
-paraphrase it, remove its numbers, collapse the routes into Yes/No, add a
-recommendation, or call `intent --json`; the typed ask and its
-`response_route: "next"` metadata remain authoritative for the next human
-answer.
-
-If that answer is only `4` or `Other`, ask exactly
-**"What would you like me to do instead?"** and END THE TURN without calling a
-tool. Forward the human's subsequent substantive alternative unchanged through
-`next "<human alternative>"`; never use `report` for this response route.
-
-For an untyped intent-picker ask that explicitly names
-`/aidlc intent <name>`, keep the complete `directive.question` as the prompt,
-render each record name already named by the engine as one numbered option in the same
-order, then write option `N+1` as
-`**Other** — describe what you want instead`, and END THE TURN. Do not query the
-registry or use the pending prose to invent a new-work offer.
+A reply that picks a choice runs that choice's command, as the step says; a
+continue or reshape answer that needs the piece of work named first gets only
+the pieces listed, as a numbered list with Other, and the turn ends. A redo,
+jump, or start-fresh request on re-entry alone uses the non-stage
+`report --result resumed --choice <redo|jump|fresh>`; never use `report` for a question's answer.
 
 ## Mandatory consolidated-summary checkpoint
 
@@ -149,9 +136,13 @@ it explicitly, such as Requirements Analysis), the stage protocol requires a
 separate confirmation before any stage artifact is generated. Append or update
 `## Consolidated Summary Confirmation` in the questions file with the summary,
 the prompt, both options without A/B file-letter prefixes, and a blank
-`[Answer]:` tag, then render this numbered question in chat:
+`[Answer]:` tag, then render this numbered question in chat, with the summary
+bullets right above it in the same message, so the person reads what they
+confirm:
 
 ```
+- <each answer, as a summary bullet>
+
 **Confirm** — Does this all look correct before I generate the artifact?
 
 1. **Looks correct** — Generate the artifact from these answers
@@ -174,8 +165,9 @@ Then map the response back to the exact option label, persist `[Answer]: Looks
 correct` or `[Answer]: Request changes`, and run the matching checkpoint-specific `aidlc-log.ts answer`
 command. Strip any source letter, numbered-prose index, punctuation, and option
 description before writing. `[Answer]: A. Looks correct`, `[Answer]: 1. Looks correct`,
-and a self-selected answer are invalid. On Request changes, ask
-**"What should change?"** and END THE TURN again; do not update any answer
+and a self-selected answer are invalid. On Request changes, when their reply
+already says what should change, those words are the feedback; otherwise ask
+**"What should change?"** and END THE TURN again, and do not update any answer
 until that feedback arrives. Then record the feedback, update the affected
 answers, reset this tag to blank, and present the consolidated summary again.
 Do not generate the artifact until the file contains the human's explicit
@@ -185,8 +177,10 @@ checkpoint with the later reviewer, learnings, or approval steps.
 Rules:
 
 - **Approval gate `[next stage]`**: on an approval question, render the
-  `Continue to [next stage]` placeholder from the run-stage directive's
-  `next_stage` field verbatim (e.g. `Continue to NFR Requirements`); render
+  `Continue to [next stage]` placeholder from the `next_stage` field verbatim
+  (e.g. `Continue to NFR Requirements`): the one on the reply that opened the
+  gate (`report --result awaiting-approval` or `revised`), which includes any
+  plan change made during the stage, else the run-stage directive's. Render
   `Complete workflow` when `next_stage` is null. Never guess the next stage.
 - **Bold the header**, then the prompt, then the numbered options in spec
   order. When a question has a recommended option, list it FIRST and append
@@ -204,9 +198,11 @@ Rules:
 - **multiSelect: true** → say "Reply with all numbers that apply (e.g. 1, 3)."
 - **Answer capture**: map the user's number back to the exact option `label`
   and record that label verbatim (protocol: never summarize User Input). A
-  free-text reply that clearly matches an option counts as that option;
-  anything else is an "Other" answer — treat it per the protocol (discuss,
-  then re-ask for a final pick).
+  free-text reply that clearly matches an option counts as that option. A
+  reply in their own words that answers the question is their answer: record
+  it as the "Other" answer, in their words. Only a reply that asks about the
+  question or wants to talk it through is discussed first; then take what they
+  settle on.
 - **File-backed questions**: retain A-E and X labels in the markdown source,
   but remap those choices to numbered prose when presenting them in chat.
   Preserve source order and map the selected number back to the stored label.
@@ -220,6 +216,7 @@ Rules:
 - **Batching**: no harness limit on options per question, but keep batches
   readable — at most ~4 questions per message, and for 5+ options prefer one
   message per question. The questions FILE remains the authoritative record.
+  A message with several questions labels them Q1, Q2, and so on, and ends with: "Reply with each question's number and the number of your choice (for example Q1: 2, Q2: 1), or just tell me." Never give an example answer with letters.
 - **No emergent options**: render exactly the source options plus one
   synthesized Other only when the source does not already contain it. The NO
   EMERGENT BEHAVIOR rule applies to the rendering, not just the spec.

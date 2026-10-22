@@ -1,84 +1,134 @@
 'use strict';
 
+// Shared helpers for the QualiZeal harness. Node.js built-ins only, so the harness runs on any laptop with Node 20+.
+
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const crypto = require('node:crypto');
-const { execSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const HARNESS = path.join(ROOT, 'harness');
-const cfg = JSON.parse(fs.readFileSync(path.join(HARNESS, 'harness.json'), 'utf8'));
-const models = JSON.parse(fs.readFileSync(path.join(HARNESS, 'models.json'), 'utf8'));
-const OBS = path.join(ROOT, cfg.folders.observability);
-const RES = path.join(ROOT, cfg.folders.results);
-const STATE = path.join(OBS, 'active-run.json');
+const OBS = path.join(ROOT, 'observability');
+const RESULTS = path.join(ROOT, 'results');
+const GOV = path.join(ROOT, 'governance');
+const STATE_FILE = path.join(OBS, 'state.json');
+const HARNESS_ID = 'qualizeal-harness';
+const BOT = { name: 'qualizeal-harness', email: 'harness@qualizeal.local' };
 
-const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
-const readJson = (f, fallback = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fallback; } };
-function writeJson(f, data) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(data, null, 2) + '\n'); }
-function writeText(f, text) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text.endsWith('\n') ? text : text + '\n'); }
-const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const now = () => new Date().toISOString();
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
+const abs = (p) => (path.isAbsolute(p) ? p : path.join(ROOT, p));
 
+function ensureDir(d) { fs.mkdirSync(d, { recursive: true }); return d; }
+function readText(p, d = '') { try { return fs.readFileSync(abs(p), 'utf8'); } catch { return d; } }
+function writeText(p, s) { const f = abs(p); ensureDir(path.dirname(f)); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, s); fs.renameSync(tmp, f); }
+function readJson(p, d = null) { try { return JSON.parse(fs.readFileSync(abs(p), 'utf8')); } catch { return d; } }
+function writeJson(p, v) { writeText(p, `${JSON.stringify(v, null, 2)}\n`); }
+function appendJsonl(p, v) { const f = abs(p); ensureDir(path.dirname(f)); fs.appendFileSync(f, `${JSON.stringify(v)}\n`); }
+function readJsonl(p) { return readText(p).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); }
+function exists(p) { return fs.existsSync(abs(p)); }
+
+// A simple cross-process lock: an exclusive lock file, retried, with stale-lock recovery. The audit chain uses it so
+// two hooks firing at once cannot both append after the same record (the cause of a broken chain).
+function withLock(name, fn) {
+  const lockFile = path.join(ensureDir(path.join(OBS, '.locks')), `${name}.lock`);
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx');
+      fs.writeSync(fd, String(process.pid));
+      fs.closeSync(fd);
+      break;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try { if (Date.now() - fs.statSync(lockFile).mtimeMs > 10000) fs.unlinkSync(lockFile); } catch { /* raced */ }
+      if (Date.now() > deadline) throw new Error(`lock ${name} busy`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try { return fn(); } finally { try { fs.unlinkSync(lockFile); } catch { /* gone */ } }
+}
+
+function run(cmd, opts = {}) {
+  const r = spawnSync(cmd, { cwd: ROOT, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 50 * 1024 * 1024, ...opts });
+  return { ok: r.status === 0, code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || r.error?.message || '').trim() };
+}
+
+function git(args, opts = {}) {
+  const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 50 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, ...opts });
+  return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || r.error?.message || '').trim() };
+}
+
+// The person at the keyboard: git user.name, unless QZ_HUMAN overrides it.
 function whoAmI() {
-  if (process.env.QZ_USER) return process.env.QZ_USER;
-  try { const n = execSync('git config user.name', { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); if (n) return n; } catch { /* no git */ }
-  return process.env.USERNAME || process.env.USER || 'unknown';
+  if (process.env.QZ_HUMAN) return process.env.QZ_HUMAN;
+  const g = git(['config', 'user.name']);
+  return (g.ok && g.out) || os.userInfo().username;
 }
 
-function run(cmd, { cwd = ROOT, quiet = false, env = {} } = {}) {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', env: { ...process.env, FORCE_COLOR: '0', ...env } });
-  const out = `${r.stdout || ''}${r.stderr || ''}`;
-  if (!quiet) process.stdout.write(out);
-  return { ok: r.status === 0, status: r.status, out };
+function loadEnvFile(name) {
+  const env = {};
+  // Tolerant of Windows editors: a byte-order mark, CRLF line ends, `export ` prefixes and lower-case names.
+  for (const line of readText(name).replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const m = line.match(/^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*[=:]\s*(.*?)\s*$/);
+    if (m) m[1] = m[1].toUpperCase();
+    if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+  return env;
 }
 
-// ---- runs ----
-function activeRun() {
-  const s = readJson(STATE);
-  if (!s) throw new Error('No active run. Start one with: node harness/run.js start <work-item.md>');
-  return s;
-}
-function runDir(runId) { return path.join(OBS, runId); }
-function resultsDir(runId) { return path.join(RES, runId); }
+function config(name) { return readJson(path.join(GOV, name), {}); }
 
-// ---- trace: one JSONL per run, every record carries the trace id (deck slide 7) ----
-function trace(runId, event, detail = {}) {
-  const s = readJson(STATE) || {};
-  const line = { ts: now(), traceId: s.traceId || runId, run: runId, event, ...detail };
-  const f = path.join(runDir(runId), 'trace.jsonl');
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.appendFileSync(f, JSON.stringify(line) + '\n');
-  return line;
+// ---------- runs ----------
+const runDir = (runId) => path.join(OBS, 'runs', runId);
+const resultsDir = (runId) => ensureDir(path.join(RESULTS, runId));
+function state() { return readJson(STATE_FILE, { activeRun: null }); }
+function setState(s) { writeJson(STATE_FILE, s); }
+function loadRun(runId) { return readJson(path.join(runDir(runId), 'run.json')); }
+function saveRun(r) { r.updatedAt = now(); writeJson(path.join(runDir(r.runId), 'run.json'), r); return r; }
+function activeRun() { const s = state(); return s.activeRun ? loadRun(s.activeRun) : null; }
+
+// The run's timeline: every hook that fired, every agent dispatched or finished, every gate and stage.
+function event(runId, type, data = {}) {
+  if (!runId) return;
+  appendJsonl(path.join(runDir(runId), 'events.jsonl'), { at: now(), type, ...data });
 }
 
-// ---- handoffs: numbered, one per stage, machine (json) + human (md) ----
 function handoff(runId, stage, data) {
-  const s = readJson(STATE) || {};
+  const dir = ensureDir(path.join(runDir(runId), 'handoffs'));
+  const seq = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length + 1;
+  const rec = { seq, stage, at: now(), ...data };
+  writeJson(path.join(dir, `${String(seq).padStart(2, '0')}-${stage}.json`), rec);
+  return rec;
+}
+function handoffs(runId) {
   const dir = path.join(runDir(runId), 'handoffs');
-  fs.mkdirSync(dir, { recursive: true });
-  const n = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length + 1;
-  const base = `${String(n).padStart(2, '0')}-${stage}`;
-  const record = {
-    traceId: s.traceId || runId, run: runId, workItem: s.workItem, stage, seq: n, at: now(),
-    mode: data.mode, model: data.model || null, tier: data.tier || null, status: data.status,
-    summary: data.summary, inputs: data.inputs || [], outputs: data.outputs || [], checks: data.checks || [],
-    next: data.next || null, openPoints: data.openPoints || [], by: data.by || 'harness',
-  };
-  writeJson(path.join(dir, `${base}.json`), record);
-  const md = [
-    `# ${n}. ${stage} — ${record.status}`, '',
-    `Trace ${record.traceId} · ${record.at} · ${record.mode}${record.model ? ` · ${record.model} (tier ${record.tier})` : ''} · by ${record.by}`, '',
-    record.summary, '',
-    record.inputs.length ? `**Inputs:** ${record.inputs.join(', ')}` : '',
-    record.outputs.length ? `**Outputs:** ${record.outputs.join(', ')}` : '',
-    record.checks.length ? ['**Checks:**', ...record.checks.map((c) => `- ${c.ok ? 'PASS' : 'FAIL'} ${c.name}${c.detail ? ` — ${c.detail}` : ''}`)].join('\n') : '',
-    record.openPoints.length ? ['**Open points:**', ...record.openPoints.map((p) => `- ${p}`)].join('\n') : '',
-    record.next ? `**Next:** ${record.next}` : '',
-  ].filter(Boolean).join('\n');
-  writeText(path.join(dir, `${base}.md`), md);
-  trace(runId, 'handoff', { stage, seq: n, status: record.status, model: record.model });
-  return record;
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => readJson(path.join(dir, f)));
 }
 
-module.exports = { ROOT, HARNESS, OBS, RES, STATE, cfg, models, rel, readJson, writeJson, writeText, sha, now, whoAmI, run, activeRun, runDir, resultsDir, trace, handoff };
+// Output piped into a pager or `head` that closes early must not crash the harness.
+process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
+function say(s = '') { process.stdout.write(`${s}\n`); }
+class HarnessError extends Error {}
+function fail(msg) { throw new HarnessError(msg); }
+
+function table(rows, headers) {
+  const all = [headers, ...rows].map((r) => r.map((c) => String(c ?? '')));
+  const w = headers.map((_, i) => Math.max(...all.map((r) => r[i].length)));
+  const numeric = headers.map((_, i) => all.slice(1).length > 0 && all.slice(1).every((r) => /^[~\d.,%+\-]*$/.test(r[i]) && r[i] !== ''));
+  const line = (r) => r.map((c, i) => (numeric[i] ? c.padStart(w[i]) : c.padEnd(w[i]))).join('  ').trimEnd();
+  return [line(all[0]), w.map((n) => '-'.repeat(n)).join('  '), ...all.slice(1).map(line)].join('\n');
+}
+
+const fmtInt = (n) => Math.round(n || 0).toLocaleString('en-US');
+
+module.exports = {
+  ROOT, OBS, RESULTS, GOV, STATE_FILE, HARNESS_ID, BOT,
+  now, sha256, rel, abs, ensureDir, readText, writeText, readJson, writeJson, appendJsonl, readJsonl, exists, withLock,
+  run, git, whoAmI, loadEnvFile, config,
+  runDir, resultsDir, state, setState, loadRun, saveRun, activeRun, event, handoff, handoffs,
+  say, fail, HarnessError, table, fmtInt,
+};

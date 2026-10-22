@@ -1,17 +1,11 @@
 {
   "name": "qz-assistant",
   "version": "1.0.0",
-  "description": "QualiZeal Assistant - a company chatbot that answers from local knowledge and talks back with browser speech. Built through the QualiZeal harness.",
   "private": true,
-  "type": "commonjs",
-  "engines": {
-    "node": ">=22"
-  },
+  "description": "QualiZeal Assistant: answers from company documents, with browser voice. No external services.",
   "scripts": {
-    "start": "node src/server.js",
-    "test": "node --test \"test/**/*.test.js\""
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.49.1"
+    "start": "node server.js",
+    "test": "node --test \"tests/unit/*.test.*\" \"tests/api/*.test.js\"",
+    "test:e2e": "node ../../node_modules/@playwright/test/cli.js test --config playwright.config.js"
   }
 }

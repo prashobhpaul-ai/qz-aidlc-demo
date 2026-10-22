@@ -1,7 +1,0 @@
-criterion,text,negative,cases,api,ui,parity,manual,automated,executed,passed
-AC-1,"Given a defect in status NEW, When the time since it was logged is longer than its severity's response SLA, Then the defect is marked as breached.",no,TC-QZD-102-001 TC-QZD-102-002 TC-QZD-102-003 TC-QZD-102-005 TC-QZD-102-006 TC-QZD-102-010,6,0,0,0,6,0,0
-AC-2,"Given a defect that has left NEW, When the list is shown, Then it is never marked as breached, whatever its age.",no,TC-QZD-102-001 TC-QZD-102-002 TC-QZD-102-005 TC-QZD-102-007,4,0,0,0,4,0,0
-AC-3,"Given the defect list screen, When a defect is breached, Then it shows an ""SLA breached"" badge with the hours overdue, and the badge does not rely on colour alone.",no,TC-QZD-102-001 TC-QZD-102-002 TC-QZD-102-005 TC-QZD-102-008,4,0,0,0,4,0,0
-AC-4,"Given the API, When a client calls GET /api/defects?breached=true, Then only breached defects are returned, most overdue first.",no,TC-QZD-102-001 TC-QZD-102-002 TC-QZD-102-005 TC-QZD-102-009,4,0,0,0,4,0,0
-AC-5,"Given the API, When breached has a value other than true or false, Then the API returns 400 with error code VALIDATION_FAILED.",yes,TC-QZD-102-002 TC-QZD-102-004 TC-QZD-102-005,3,0,0,0,3,0,0
-AC-6,"Given a defect is due within the next hour, When the list is shown, Then it shows a ""Due soon"" badge.",no,TC-QZD-102-001 TC-QZD-102-013,2,0,0,0,2,0,0

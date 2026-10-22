@@ -12,9 +12,11 @@
 //   1. IDE 1.x (v2 hooks, `.kiro/hooks/aidlc-*.json`): context arrives as JSON
 //      on STDIN, snake_case: { session_id, hook_event_name, cwd, tool_name,
 //      tool_input, tool_response } — no success flag. USER_PROMPT is empty.
-//      stdin is written AND closed, so a read resolves promptly. A non-empty
-//      USER_PROMPT is nevertheless checked first to identify the legacy channel;
-//      the stdin read retains a short broken-channel timeout.
+//      stdin is written AND closed: the read waits for that close, so a
+//      message Kiro hands over late (a busy machine) is still read whole; a
+//      60 s safety limit (stdinTimeoutMs) ends only a channel that never
+//      closes. A non-empty USER_PROMPT is nevertheless checked first to
+//      identify the legacy channel.
 //   2. IDE 0.12 (legacy `.kiro.hook` era): stdin was OPENED BUT NEVER
 //      WRITTEN/CLOSED — reading it hangs. Context came through the
 //      `USER_PROMPT` env var instead, camelCase: { toolName, toolArgs,
@@ -27,13 +29,16 @@
 //   4. The tool name arrives as the IDE tool name: `fs_write`, `str_replace`,
 //      `fs_append`, `execute_bash`, etc. IDE 1.0.242's UserPromptSubmit payload
 //      carries prompt:"", but its PreToolUse payload carries the exact shell
-//      command as execute_pwsh. Newer builds may provide the prompt directly.
+//      command as execute_pwsh. IDE 1.1.14's UserPromptSubmit carries the
+//      typed prompt text (measured live), so only older builds such as
+//      1.0.242 take the prompt-empty path below.
 //
 // Payload acquisition is GATED to tool-payload targets, the deterministic
 // terminal-command seams, and lifecycle boundaries that carry modern session
 // identity (SessionStart and Stop). Every other target is payload-independent
-// and never touches stdin — block fires on EVERY PreToolUse, and a 2s stall on
-// a never-closing stdin there would be felt on every tool call.
+// and never touches stdin. The guard card fires on every PreToolUse but a
+// read, and a stall on a never-closing stdin there would be felt on nearly
+// every tool call.
 //
 // Consequences, by target:
 //   - audit-and-sensors: scrape the written file path from toolResult prose
@@ -46,23 +51,39 @@
 //   - log-subagent: recovers the delegate's identity from the result prose or
 //     the 1.x `subagent_<agent>` tool name, plus the message (#459/#543).
 //   - verb-intercept: when UserPromptSubmit exposes `/aidlc ...`, run terminal
-//     utilities before the model and inject sanitized UTF-8 plain text.
+//     utilities before the model, as the prompt's session, and inject sanitized
+//     UTF-8 plain text.
 //   - terminal-command-guard: when the prompt is empty, recognize the exact
 //     first `aidlc-orchestrate.ts next` PreToolUse call, run the same terminal
 //     utility once per session/turn, and refuse the duplicate shell call with
 //     its output. Missing session_id uses the host-derived or retained identity.
+//     First, it refuses an execute_pwsh `aidlc` command that would put one of
+//     & | < > ^ outside cmd.exe's quotes on the way through aidlc.cmd, that
+//     holds a %NAME% pair cmd.exe would expand, that passes a value through a
+//     PowerShell variable or expression, or that it cannot read far enough to
+//     check. Then it refuses an AI-DLC command, on either channel, with an
+//     argument PowerShell builds by running code (a grouping, $(...), @(...),
+//     @{...} or {...}).
 //   - guard-switch capability: an empty-prompt turn notes the limitation once
-//     per session and refuses lowering before a shell command runs. Non-empty
-//     prompts need no special shell path: the core human-turn hook applied the
-//     person's typed switch when the prompt arrived.
+//     per session and refuses lowering (summary confirmation off included)
+//     before a shell command runs. Non-empty
+//     prompts need no special shell path: the core human-turn hook records the
+//     person's line whole, and the agent runs the setter `next` names.
 //   - plan-approval-guard: populated inputs use exact target enforcement.
 //     Legacy argument-less inputs permit only single-file planning writes,
 //     hard-stop opaque shell/append/mutators, mediate Testing Contract +
 //     fingerprint/decision/answer ownership after canonical record writes,
 //     and bind approval to the planned workspace source the questions file
 //     records.
+//   - review-freeze, state-transition-guard: forward a write or shell call in
+//     the shared guards' shape; refuse a call they cannot read (malformed, no
+//     tool name, a write naming no file, a shell call with no command).
 //   - session-start: retain the modern session_id or derive a legacy identity
 //     from the measured IDE host-instance environment.
+//   - record-human-turn: Kiro IDE 1.1.14 runs no SessionStart hook when a chat
+//     starts, so a prompt whose session_id is not the retained one, or was
+//     never started, runs the core session-start first and prints its context
+//     ahead of its own.
 //   - stop: prefer the event-local modern session_id; use retained identity for
 //     the legacy channel and broken modern payloads.
 //   - session-end: read retained identity without probing payload.
@@ -74,34 +95,54 @@
 // Usage (registered in .kiro/hooks/aidlc-*.json — the IDE's v2 hook schema,
 // {"version":"v1","hooks":[{name,trigger,matcher,action}]}):
 //   bun .kiro/hooks/aidlc-kiro-adapter.ts <target>
-// where <target> ∈ record-human-turn | enforce-approval-gate | session-start |
+// where <target> ∈ record-human-turn | session-start |
 //                  audit-and-sensors | rebuild-stage-graph |
 //                  sync-workflow-state | log-subagent | continue-workflow |
-//                  session-end | verb-intercept | terminal-command-guard
+//                  session-end | verb-intercept | terminal-command-guard |
+//                  plan-approval-guard | review-freeze | state-transition-guard |
+//                  guard-tool-call | person-message | after-shell | catch-up
+// guard-tool-call, person-message and after-shell are registrations that run
+// several of the others (KIRO_HOOK_GROUPS in aidlc-kiro-tool-names.ts): Kiro
+// shows one card per hook run, so the person sees one card where they saw five,
+// or two (#2022). Nothing is registered after a write or a command: the guard
+// card notes the call it lets through, and catch-up, the first member of the
+// next card that runs anyway, does what the after-write (audit-and-sensors) and
+// after-command (after-shell) cards did. Kiro passes no PostToolUse output to the
+// agent, so only the moment moves, and always to before the next call.
 
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
+  hookOutsideGate,
+  KIRO_WORKFLOW_HOST_TEMPLATES,
+  kiroTurnOrigin,
+  enterHookWorkflow,
   classifyTerminalCommand,
   decodeHarnessPlainText,
-  hasOpenGate,
+  fenceCommandOutput,
+  relayAsTextBlock,
+  terminalCommandRelay,
   clearKiroIdeLegacyPlanApprovalHost,
   clearPlanApprovalViolation,
   getField,
+  hookChildEnv,
   hookDebug,
-  humanActedSinceGate,
-  humanPresenceGuardDisabled,
-  isAutonomousMode,
   isSwitchableGuardFence,
+  listIntentDirs,
+  listSpaces,
   kiroIdeLegacyPlanApprovalSessionId,
   markKiroIdeLegacyPlanApprovalHost,
   clearPlanApprovalLegacyWindow,
   recordHookDrop,
+  recordPreWorkflowHeartbeat,
+  resolveProjectFlag,
   readPlanApprovalViolation,
   readPlanApprovalLegacyWindow,
   readPlanApprovalLegacyWindows,
   readActiveDirectiveMarker,
+  readSessionBinding,
+  readSessionIntentUuid,
   resolveProjectDirFromHook,
   sanitizeHarnessPlainText,
   writePlanApprovalLegacyWindow,
@@ -112,10 +153,24 @@ import {
   UNBINDABLE_FINGERPRINT,
   workspaceSourceState,
   writeWorkspaceSourceSnapshot,
+  ENGINE_TEXT_DIRS,
+  composerProposalPath,
+  docsRoot,
+  memoryFilePath,
+  normalizeDriveLetter,
+  nextFlagShape,
+  nextLineFlags,
+  nextTokenKind,
+  ORCHESTRATOR_LAUNCHER_OPTIONS,
+  readOrchestratorLauncherOptions,
+  REQUEST_TEXT_DIR,
 } from "../tools/aidlc-lib.ts";
 import {
   approvalFingerprint,
   beginCodeGeneration,
+  codeGenerationExecutionAllowed,
+  codeGenerationPlanApprovalFence,
+  evaluateCodeGenerationApproval,
   legacyPlanApprovalGuardState,
   parseTestingContract,
   renderTestingContract,
@@ -123,8 +178,28 @@ import {
   resolveTestingPosture,
 } from "../tools/aidlc-testing-posture.ts";
 import { normalizeRetiredGuardPolicyField } from "../tools/aidlc-guard-switch.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { aidlcEngineCommand } from "../tools/aidlc-runtime-paths.ts";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { aidlcEngineCommand, aidlcInvocation } from "../tools/aidlc-runtime-paths.ts";
+import { aidlcEntryWords } from "../tools/aidlc-reply-reader.ts";
+import { terminalDispatcherArgv } from "../tools/aidlc.ts";
+import { forgetRulesDelivered, kiroIdeTurnOpen, noteKiroIdeTurn } from "../tools/aidlc-rules-held.ts";
+import {
+  canonicalWriteTool,
+  isAuditedWriteTool,
+  isKiroAppendTool,
+  isKiroDelegationTool,
+  isKiroGenericDelegationTool,
+  isKiroMcpTool,
+  isKiroPipelineDelegationTool,
+  isKiroPowerShellTool,
+  isKiroShellTool,
+  isLegacyPlanningWriteTool,
+  isPlanApprovalSafeReadTool,
+  KIRO_HOOK_GROUPS,
+  kiroNamedDelegate,
+  mutationCapableTool,
+} from "./aidlc-kiro-tool-names.ts";
+import { isPowerShellDoubleQuote, isPowerShellSingleQuote } from "./review-freeze-command.ts";
 
 const HOOKS_DIR = dirname(fileURLToPath(import.meta.url));
 // The NORMALIZED hook context, whichever channel delivered it: 1.x snake_case
@@ -156,6 +231,8 @@ const PAYLOAD_TARGETS = new Set([
   "log-subagent",
   "plan-approval-guard",
   "rebuild-stage-graph",
+  "review-freeze",
+  "state-transition-guard",
   "terminal-command-guard",
 ]);
 const SESSION_ID_TARGETS = new Set([
@@ -163,64 +240,112 @@ const SESSION_ID_TARGETS = new Set([
   "continue-workflow",
   "record-human-turn",
 ]);
+// catch-up reads which card it runs in; note-call reads the call the guard let through.
+const CATCH_UP = "catch-up";
+const NOTE_CALL = "note-call";
 const INPUT_TARGETS = new Set([
   ...PAYLOAD_TARGETS,
   ...SESSION_ID_TARGETS,
   "verb-intercept",
+  CATCH_UP,
+  NOTE_CALL,
+  ...Object.keys(KIRO_HOOK_GROUPS),
 ]);
 const LEGACY_SESSION_ID = "kiro-ide-legacy-current";
 const KIRO_IDE_SESSION_FILE = ".kiro-ide-current-session";
-const LEGACY_PLANNING_WRITE_TOOLS = new Set([
-  "fs_write",
-  "str_replace",
-]);
-const PLAN_APPROVAL_SAFE_READ_TOOLS = new Set([
-  "read",
-  "fs_read",
-  "read_file",
-  "read_files",
-  "read_code",
-  "list_directory",
-  "file_search",
-  "glob",
-  "grep_search",
-  "grep",
-  "web_fetch",
-  "web_search",
-  // `disclose_context` activates skills or steering files into context. Kiro
-  // documents it under Context tools beside `introspect` and `knowledge` and
-  // gives it no write surface; anything an activated skill then asks for is
-  // still gated by its own PreToolUse call, and approval authority comes from
-  // the active directive and disk receipts, never from activated context. So it
-  // cannot mutate the workspace during a Plan Approval window, while denying it
-  // stopped a Windows customer mid-workflow (#1039).
-  "disclose_context",
-  "thinking",
-  "todo_list",
-]);
-
-// Kiro IDE names its shell tool `execute_bash` on POSIX hosts, `execute_pwsh`
-// on Windows, and `shell` in some IDE generations. Every shell decision in this
-// adapter (terminal guard, Plan Approval recovery routing, the forward to the
-// core guard as `Bash`) goes through this one predicate so the three names
-// cannot drift apart again.
-function isKiroShellTool(toolName: string): boolean {
-  return toolName === "execute_bash" || toolName === "execute_pwsh" || toolName === "shell";
+function firstNonBlank(values: unknown[]): string {
+  return values.find((value): value is string =>
+    typeof value === "string" && value.trim().length > 0
+  )?.trim() ?? "";
 }
 
-// Kiro IDE's delegation surface: `invoke_sub_agent` (generic dispatch) and
-// `subagent_<agent>` (named dispatch). `subagent_response` is excluded because it is
-// the completion shell, not a dispatch — the same exclusion the SUBAGENT_COMPLETED
-// matcher makes, for the same reason.
-//
-// A delegation call carries `name` + `prompt` and no file path, so the opaque-mutation
-// test below reads it as unattributable and refuses it. It is not: the target agent IS
-// the attribution, and the forward further down translates the call into a synthetic
-// `Task` payload for the core guard, which consults approval state properly. Naming the
-// shape here is what lets control reach that forward (#1175).
-function isKiroDelegationTool(toolName: string): boolean {
-  return toolName === "invoke_sub_agent" ||
-    (toolName.startsWith("subagent_") && toolName !== "subagent_response");
+interface KiroDelegationTarget {
+  agent: string;
+  prompt: string;
+  stage: string;
+}
+
+// One entry per delegate the dispatch starts, in the order the platform runs
+// them. `subagent_<agent>` names its delegate in the tool name, `invoke_sub_agent`
+// in `tool_input.name`, and `orchestrate_subagent` per stage in
+// `tool_input.stages[].role`; an `orchestrate_subagent` stage's own
+// `prompt_template` is what that delegate receives. `agent` is "" when the
+// payload names no delegate.
+// A call with no arguments may build any Unit of a group, so continuing past a
+// changed approved plan needs every Unit the active directive builds to be
+// approved or to continue from its own approval: a Unit the person never
+// approved is never built. A single-target directive has only its own target.
+function everyUnitContinuesFromApproval(projectDir: string): boolean {
+  try {
+    const state = readFileSync(stateFilePath(projectDir), "utf-8");
+    const marker = readActiveDirectiveMarker(projectDir, state);
+    if (marker?.kind !== "invoke-swarm") return true;
+    return (marker.units ?? []).every((unit) =>
+      evaluateCodeGenerationApproval(projectDir, { unit }).ok ||
+      codeGenerationExecutionAllowed(projectDir, { unit })
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Whether the workflow is at Code Generation: the state's Current Stage or the
+// active directive names it. Unreadable state is not Code Generation, matching
+// the core guard's fail-open outside that stage.
+function codeGenerationIsCurrent(projectDir: string): boolean {
+  try {
+    const statePath = stateFilePath(projectDir);
+    if (!existsSync(statePath)) return false;
+    const state = readFileSync(statePath, "utf-8");
+    const marker = readActiveDirectiveMarker(projectDir, state);
+    return getField(state, "Current Stage")
+        ?.trim()
+        .toLowerCase()
+        .replace(/\s+/g, "-") === "code-generation" ||
+      marker?.stage === "code-generation";
+  } catch {
+    return false;
+  }
+}
+
+function kiroDelegationTargets(
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): KiroDelegationTarget[] {
+  if (isKiroPipelineDelegationTool(toolName)) {
+    const stages = Array.isArray(toolArgs.stages) ? toolArgs.stages : [];
+    return stages.filter(isRecord).map((stage) => ({
+      agent: firstNonBlank([stage.role, stage.name]),
+      prompt: firstNonBlank([stage.prompt_template, toolArgs.task]),
+      stage: firstNonBlank([stage.name]),
+    }));
+  }
+  const suffix = kiroNamedDelegate(toolName);
+  return [{
+    agent: suffix ||
+      firstNonBlank([
+        toolArgs.name,
+        toolArgs.subagent_type,
+        toolArgs.agent,
+        toolArgs.agent_name,
+        toolArgs.role,
+      ]),
+    prompt: firstNonBlank([toolArgs.prompt, toolArgs.task, toolArgs.description]),
+    stage: "",
+  }];
+}
+
+// `orchestrate_subagent` reports every stage in one result, each under a
+// `## <stage name>` heading after a "Pipeline completed" line. Return that
+// stage's section, or the whole result when the heading is absent.
+function orchestrateStageOutput(result: string, stage: string): string {
+  if (!stage) return result;
+  const lines = result.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `## ${stage}`);
+  if (start < 0) return result;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^## \S/.test(line));
+  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
 }
 
 function upsertTestingContract(plan: string, rendered: string): string {
@@ -285,6 +410,21 @@ function resolvedPlanApprovalSessionId(ide: IdeHookContext): string {
   } catch {
     return LEGACY_SESSION_ID;
   }
+}
+
+// Whether this conversation stands outside the workflow the default resolution
+// selects: that workflow's gates and local Plan Approval latches do not hold it.
+let standsOutsideMemo: boolean | undefined;
+function ideStandsOutside(pd: string, sessionId: string): boolean {
+  if (standsOutsideMemo === undefined) {
+    const workflow = enterHookWorkflow(pd, sessionId);
+    try {
+      standsOutsideMemo = hookOutsideGate(workflow);
+    } finally {
+      workflow.restore();
+    }
+  }
+  return standsOutsideMemo;
 }
 
 function runLegacyRecoveryNext(
@@ -421,6 +561,28 @@ function latestPlanApprovalAnswer(questions: string): string | null {
   return answers.length === 0 ? null : answers[answers.length - 1];
 }
 
+// The record files the shared plan-approval guard admits in every Plan
+// Approval state, by the identity it uses: the Code Generation stage's
+// learnings diary, the composer's proposal, a file in one of the engine text
+// folders (ENGINE_TEXT_DIRS), and one directly in the request-text folder.
+// None is a planning authority file.
+function isGuardAdmittedRecordWrite(projectDir: string, normalizedPath: string): boolean {
+  try {
+    const path = normalizeDriveLetter(normalizedPath);
+    const same = (candidate: string) => path === normalizeDriveLetter(resolve(candidate));
+    if (same(memoryFilePath(projectDir, "construction", "code-generation")) || same(composerProposalPath(projectDir))) {
+      return true;
+    }
+    if (dirname(path) === normalizeDriveLetter(resolve(join(projectDir, REQUEST_TEXT_DIR)))) return true;
+    return ENGINE_TEXT_DIRS.some((dir) => {
+      const inside = relative(normalizeDriveLetter(resolve(join(docsRoot(projectDir), dir))), path);
+      return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+    });
+  } catch {
+    return false;
+  }
+}
+
 function processLegacyPlanApprovalWrite(
   projectDir: string,
   filePath: string,
@@ -440,7 +602,18 @@ function processLegacyPlanApprovalWrite(
     }
     return null;
   }
-  if (state.approved) return null;
+  // An approved plan, or one that changed since under a lowered check, is not
+  // a planning window: its writes are the build's.
+  if (
+    state.approved ||
+    (codeGenerationExecutionAllowed(projectDir, state.target) && everyUnitContinuesFromApproval(projectDir))
+  ) return null;
+  // A record write the guard admitted while the plan waits ends its own window
+  // and poisons nothing: the person's approval still builds.
+  if (isGuardAdmittedRecordWrite(projectDir, normalizedPath)) {
+    clearPlanApprovalLegacyWindow(projectDir, sessionId);
+    return null;
+  }
   const authority = resolveCodeGenerationAuthority(projectDir, state.target);
   const planPath = join(authority.stageDir, "code-generation-plan.md");
   const instructionsPath = join(authority.stageDir, "unit-test-instructions.md");
@@ -587,15 +760,935 @@ function processLegacyPlanApprovalWrite(
   return null;
 }
 
+// --- cmd.exe metacharacters in an execute_pwsh `aidlc` command ---
+//
+// Native Windows `aidlc` is aidlc.cmd, so cmd.exe reads the command line that
+// Windows PowerShell 5.1 builds for it. PowerShell 5.1 drops an empty
+// argument, wraps an argument that holds a space or tab in double quotes, and
+// leaves the argument's own double quotes as they are. cmd.exe then toggles
+// its quote state at every double quote and acts on & | < > ^ outside quotes.
+// So `--details 'Use "R & D" team'` (or the same with \") reaches cmd.exe as
+// `--details "Use "R & D" team"`, and cmd.exe runs `D" team"` as a separate
+// command; with > it would write a file. cmd.exe also replaces a %NAME% pair
+// with that environment variable's value, even inside its quotes. The engine
+// never sees the value as written, so this adapter refuses such a command
+// before it runs. It also refuses an aidlc argument PowerShell resolves first
+// (a variable or expression, whose result it cannot see) and an aidlc command
+// it cannot read far enough to check. `bun .kiro/tools/...` invocations never
+// pass through cmd.exe and are not checked for it (aidlcCodeArgumentHazard
+// below checks both channels for PowerShell code).
+
+// What cmd.exe does with each character it acts on outside its quotes.
+const CMD_OPERATOR_EFFECTS: Record<string, string> = {
+  "&": "run the rest as a separate command",
+  "|": "send the output to the rest as another command",
+  "<": "read input from a file named by the rest",
+  ">": "write output to a file named by the rest",
+  "^": "drop the character as an escape",
+};
+
+interface PowerShellWord {
+  source: string; // the word as written in the command
+  value: string; // the argument PowerShell passes, when `opaque` is false
+  opaque: boolean; // PowerShell would expand or evaluate part of it
+  code: boolean; // PowerShell runs code to build it: a grouping, $(...), @(...), @{...} or {...}
+  redirect: boolean; // a PowerShell redirection, not an argument
+}
+
+// Splits a PowerShell command line into statements of words, as far as this
+// check needs: single-quoted parts ('' is a literal '), double-quoted parts
+// ("" is a literal "; $ or a backtick makes the word opaque), barewords, the
+// statement ends ; | and newline, a leading & or . call operator,
+// redirections, comments (# at the start of a word runs to the end of the
+// line; <# ... #> is a block comment), and (...), $(...), @(...), @{...} and
+// {...} groupings, whose statements are read as well, nested too (a $(...)
+// inside a double-quoted string is not). A statement it cannot read to the end
+// goes to `unreadable` with the words read before that point: one that uses
+// the --% stop-parsing token (PowerShell passes the rest of that line as
+// written, and the next line is read as usual), or the one holding an
+// unterminated quote or block comment, where reading stops.
+interface PowerShellReading {
+  statements: PowerShellWord[][];
+  unreadable: PowerShellWord[][];
+}
+
+// The index of the quote that closes the quoted string opening at `open`:
+// '' and "" are literal quotes, and a backtick escapes the next character
+// inside double quotes. -1 when it is not closed.
+function quotedEnd(text: string, open: number): number {
+  const quote = text[open];
+  for (let j = open + 1; j < text.length; j++) {
+    if (quote === '"' && text[j] === "`") {
+      j++;
+      continue;
+    }
+    if (text[j] !== quote) continue;
+    if (text[j + 1] === quote) {
+      j++;
+      continue;
+    }
+    return j;
+  }
+  return -1;
+}
+
+// The index of the ) or } that closes the grouping opening at `open` (a ( or
+// {), past nested groupings, quoted strings, escapes and comments. -1 when it
+// is not closed.
+function groupEnd(text: string, open: number): number {
+  let depth = 0;
+  for (let j = open; j < text.length; j++) {
+    const c = text[j];
+    if (c === "'" || c === '"') {
+      const close = quotedEnd(text, j);
+      if (close < 0) return -1;
+      j = close;
+    } else if (c === "`") {
+      j++;
+    } else if (c === "#" && /[\s;({|]/.test(text[j - 1] ?? " ")) {
+      while (j < text.length && text[j] !== "\n" && text[j] !== "\r") j++;
+    } else if (c === "<" && text[j + 1] === "#") {
+      const close = text.indexOf("#>", j + 2);
+      if (close < 0) return -1;
+      j = close + 1;
+    } else if (c === "(" || c === "{") {
+      depth++;
+    } else if (c === ")" || c === "}") {
+      depth--;
+      if (depth === 0) return j;
+    }
+  }
+  return -1;
+}
+
+function powerShellStatements(command: string): PowerShellReading {
+  const statements: PowerShellWord[][] = [];
+  const unreadable: PowerShellWord[][] = [];
+  let words: PowerShellWord[] = [];
+  let i = 0;
+  let skipNextWord = false;
+  const endStatement = () => {
+    if (words.length > 0) statements.push(words);
+    words = [];
+    skipNextWord = false;
+  };
+  const stopReading = (): PowerShellReading => {
+    unreadable.push(words);
+    return { statements, unreadable };
+  };
+  while (i < command.length) {
+    const ch = command[i];
+    if (ch === " " || ch === "\t") {
+      i++;
+      continue;
+    }
+    // A backtick before a line break continues the statement on the next
+    // line; CRLF, LF and CR are each one line break.
+    if (ch === "`" && (command[i + 1] === "\n" || command[i + 1] === "\r")) {
+      i += command[i + 1] === "\r" && command[i + 2] === "\n" ? 3 : 2;
+      continue;
+    }
+    if (ch === ";" || ch === "|" || ch === "\n" || ch === "\r") {
+      endStatement();
+      i++;
+      continue;
+    }
+    // A # that starts a word starts a comment, which runs to the end of the
+    // line; the statement before it is still read. <# ... #> is a block
+    // comment.
+    if (ch === "#") {
+      while (i < command.length && command[i] !== "\n" && command[i] !== "\r") i++;
+      continue;
+    }
+    if (ch === "<" && command[i + 1] === "#") {
+      const close = command.indexOf("#>", i + 2);
+      if (close < 0) return stopReading();
+      i = close + 2;
+      continue;
+    }
+    // A leading & or . is the call operator; anywhere else & ends the command
+    // and . is an argument.
+    if (
+      (ch === "&" || (ch === "." && words.length === 0)) &&
+      /[ \t'"]/.test(command[i + 1] ?? " ")
+    ) {
+      if (words.length > 0) endStatement();
+      i++;
+      continue;
+    }
+    const redirect = /^(?:[0-9*]?>>?(?:&[0-9])?|<)/.exec(command.slice(i));
+    if (redirect) {
+      i += redirect[0].length;
+      // `2>&1` merges streams and names no file; `2>$null` names its target
+      // in the same word, `> out.txt` in the next one.
+      if (!redirect[0].includes("&")) {
+        if (i >= command.length || command[i] === " " || command[i] === "\t") skipNextWord = true;
+        else {
+          while (i < command.length && !/[ \t;|\n\r]/.test(command[i])) i++;
+        }
+      }
+      words.push({ source: redirect[0], value: "", opaque: false, code: false, redirect: true });
+      continue;
+    }
+    const start = i;
+    let value = "";
+    let opaque = false;
+    let code = false;
+    while (i < command.length && !/[ \t;|\n\r>]/.test(command[i])) {
+      const c = command[i];
+      if (c === "'") {
+        const close = (() => {
+          for (let j = i + 1; j < command.length; j++) {
+            if (command[j] !== "'") continue;
+            if (command[j + 1] === "'") {
+              j++;
+              continue;
+            }
+            return j;
+          }
+          return -1;
+        })();
+        if (close < 0) return stopReading();
+        value += command.slice(i + 1, close).replaceAll("''", "'");
+        i = close + 1;
+      } else if (c === '"') {
+        let j = i + 1;
+        let closed = false;
+        while (j < command.length) {
+          const d = command[j];
+          if (d === "`") {
+            opaque = true;
+            j += 2;
+            continue;
+          }
+          if (d === "$") opaque = true;
+          // A $(...) inside double quotes runs too.
+          if (d === "$" && command[j + 1] === "(") code = true;
+          if (d === '"') {
+            if (command[j + 1] === '"') {
+              value += '"';
+              j += 2;
+              continue;
+            }
+            closed = true;
+            break;
+          }
+          value += d;
+          j++;
+        }
+        if (!closed) return stopReading();
+        i = j + 1;
+      } else if (c === "$" && command[i + 1] === "{") {
+        // ${name} is a variable, not a script block.
+        const close = command.indexOf("}", i + 2);
+        if (close < 0) return stopReading();
+        opaque = true;
+        i = close + 1;
+      } else if (c === "(" || c === "{" || ((c === "$" || c === "@") && (command[i + 1] === "(" || command[i + 1] === "{"))) {
+        // A grouping, subexpression, array or script block: PowerShell runs
+        // the statements inside it (read here like any others, so an aidlc
+        // call there is checked too) and passes their result, which this
+        // check cannot see, so the word is opaque. Its text is not the word's.
+        const open = c === "(" || c === "{" ? i : i + 1;
+        const close = groupEnd(command, open);
+        if (close < 0) return stopReading();
+        const inner = powerShellStatements(command.slice(open + 1, close));
+        statements.push(...inner.statements);
+        unreadable.push(...inner.unreadable);
+        opaque = true;
+        code = true;
+        i = close + 1;
+      } else {
+        // A backtick before a line break ends the word and continues the
+        // statement; the loop above consumes it.
+        if (c === "`" && (command[i + 1] === "\n" || command[i + 1] === "\r")) break;
+        if (c === "`" || c === "$" || c === "@" || c === ")" || c === "}") opaque = true;
+        value += c;
+        i++;
+      }
+    }
+    const source = command.slice(start, i);
+    if (source === "--%") {
+      unreadable.push(words);
+      words = [];
+      skipNextWord = false;
+      while (i < command.length && command[i] !== "\n" && command[i] !== "\r") i++;
+      continue;
+    }
+    if (skipNextWord) {
+      skipNextWord = false;
+      continue;
+    }
+    words.push({ source, value, opaque, code, redirect: false });
+  }
+  endStatement();
+  return { statements, unreadable };
+}
+
+// The arguments of a statement whose program (its first word after a leading
+// `$x =` assignment) is `aidlc` or `aidlc.cmd`, bare or by path; a & or .
+// call operator is already dropped. Null for any other program.
+function aidlcCommandArgs(words: PowerShellWord[]): PowerShellWord[] | null {
+  const start = words.length > 2 && words[0].source.startsWith("$") && words[1].source === "=" ? 2 : 0;
+  const program = words[start];
+  if (program === undefined || program.opaque || !/(?:^|[\\/])aidlc(?:\.cmd)?$/i.test(program.value)) return null;
+  return words.slice(start + 1);
+}
+
+// A %NAME% pair: cmd.exe replaces it with that environment variable's value,
+// quoted or not, whenever NAME is defined, so the engine would record
+// something else (or a secret). The name runs to the next % or to a :modifier
+// (%NAME:~0,3%, %NAME:a=b%). A name that starts or ends with a space is not
+// counted, so prose such as "between 10% and 20%" passes; no variable is
+// named like that in practice.
+const CMD_VARIABLE_PAIR = /%[^%\s=:](?:[^%\r\n=:]*[^%\s=:])?(?::[^%\r\n]*)?%/;
+
+// The flag an `aidlc` argument is the value of: `--flag=value`, or the
+// `--flag` word before it. Only a plain flag name is ever returned, so the
+// refusal below never repeats text from the value itself.
+function valueFlag(args: PowerShellWord[], index: number): string | null {
+  const inline = /^(--[A-Za-z0-9][A-Za-z0-9-]*)=/.exec(args[index].source);
+  if (inline) return inline[1];
+  const previous = args[index - 1];
+  if (previous !== undefined && !previous.opaque && /^--[A-Za-z0-9][A-Za-z0-9-]*$/.test(previous.value)) {
+    return previous.value;
+  }
+  return null;
+}
+
+// The aidlc flags whose value carries a person's words, from the Kiro IDE
+// skill and the stage protocols: --details (log answer), --decision and
+// --rationale (log decision), --reason (report, bolt checkpoint),
+// --user-input (report, bolt and unit gates), --feedback (rejection feedback),
+// --override (the typed break-glass reason), and --arguments (intent create,
+// whose text is recorded as the request). --label is left out: intent create
+// slugifies it into a folder name, so it never reaches the record as written.
+// A value for one of these, or the request after `next`, must be written
+// literally; a variable or expression for any other flag, or for a positional
+// token (a receipt, slug or id the engine printed), is agent work and passes.
+const FREE_TEXT_FLAGS: ReadonlySet<string> = new Set([
+  "--details",
+  "--decision",
+  "--rationale",
+  "--reason",
+  "--user-input",
+  "--feedback",
+  "--override",
+  "--arguments",
+]);
+
+type CmdHazard =
+  | { kind: "metacharacter"; flag: string | null; char: string }
+  | { kind: "variable"; flag: string | null }
+  | { kind: "expression"; flag: string | null; request: boolean }
+  | { kind: "next-text" }
+  | { kind: "unchecked" };
+
+// Where `orchestrate next` stands among an aidlc command's arguments, or -1.
+function nextVerbIndex(args: PowerShellWord[]): number {
+  return args.findIndex(
+    (word, at) => at > 0 && !word.opaque && word.value === "next" && args[at - 1].value === "orchestrate",
+  );
+}
+
+// The words after `orchestrate next` that are a flag's value written the one
+// way the skill gives for a value holding & | < > ^: one word in double quotes
+// inside the single quotes ('"scan&review.json"'), which reaches the engine
+// whole. A value is the word after a flag `next` takes with any value
+// (nextTokenKind, nextFlagShape "free"), read over the words the engine gets
+// (PowerShell drops an empty one) while they are flags and their values, after
+// a leading `compose`. Anything else stops it: the `--` mark, a word, a leading
+// noun, a flag the engine does not take or one argument holding several, a
+// variable or expression, or a value the engine would not take as the flag's
+// (empty, starting with --, or not one the flag lists);
+// from there the engine reads the line its own way, and every word counts as
+// the request's.
+function nextQuotedFlagValues(args: PowerShellWord[], next: number): Set<number> {
+  const values = new Set<number>();
+  if (next < 0) return values;
+  const passed = args.flatMap((word, at) => (at > next && (word.opaque || word.value !== "") ? [at] : []));
+  for (let i = 0; i < passed.length - 1; i++) {
+    const word = args[passed[i]];
+    if (i === 0 && !word.opaque && word.value === "compose") continue;
+    // The engine takes these off the line with their value before it reads
+    // its flags (stripOrchestratorLauncherOptions, nextArgsWithRequestFile).
+    if (!word.opaque && ["--request-file", ...ORCHESTRATOR_LAUNCHER_OPTIONS].includes(word.value)) {
+      i++;
+      continue;
+    }
+    if (word.opaque || nextTokenKind(word.value, args[passed[i + 1]].value) !== "flag") break;
+    const shape = nextFlagShape(word.value);
+    if (shape === null || shape.value === "none") continue;
+    const value = args[passed[++i]];
+    const reaches = value.opaque ? "" : value.value.replaceAll('"', "");
+    // A value the engine would not take as this flag's (an empty one, one it
+    // reads its own way, a word the flag does not list) ends the walk too.
+    const listed = shape.value !== "words" || shape.words?.includes(reaches.toLowerCase()) === true;
+    if (reaches === "" || reaches.startsWith("--") || !listed) break;
+    // No % at all: a %NAME% pair could start in it and end in a later word.
+    const quoted = /^"[^"\s%]*[^"\s%\\]"$/.test(value.value) && !shellWouldChange(value.value.slice(1, -1));
+    if (shape.value === "free" && quoted) values.add(passed[i]);
+  }
+  return values;
+}
+
+// Text Windows PowerShell 5.1 or cmd.exe would change on its way to aidlc.cmd
+// besides & | < > ^ and a %NAME% pair: a double quote (whether one survives
+// depends on the backslashes before it), a quote PowerShell reads other than
+// the plain ' (a typographic one can end or open a string), a line break (cmd.exe
+// ends the command there), or a trailing backslash in a value PowerShell wraps
+// in double quotes (it escapes the closing quote).
+function shellWouldChange(value: string): boolean {
+  return (
+    [...value].some((ch) => ch !== "'" && (isPowerShellSingleQuote(ch) || isPowerShellDoubleQuote(ch))) ||
+    /[\r\n]/.test(value) || (/[ \t]/.test(value) && value.endsWith("\\"))
+  );
+}
+
+// Whether the opaque word at `index` carries a person's words: the value of a
+// free-text flag, or (after `orchestrate next`) a positional word, which is
+// the request. A word right after any other --flag is that flag's value.
+function freeTextOpaque(args: PowerShellWord[], index: number, next: number): CmdHazard | null {
+  const flag = valueFlag(args, index);
+  if (flag !== null) return FREE_TEXT_FLAGS.has(flag) ? { kind: "expression", flag, request: false } : null;
+  return next >= 0 && index > next ? { kind: "expression", flag: null, request: true } : null;
+}
+
+// The first `aidlc` (or `aidlc.cmd`, bare or by path) argument that cmd.exe
+// would not pass on as written, in any statement, including one inside a
+// grouping: a person's words that PowerShell resolves from a variable or
+// expression before aidlc.cmd runs ($x, $env:X, $(...), or a double-quoted
+// string holding $ or a backtick), whose result this check cannot see; one
+// that puts a cmd.exe metacharacter outside cmd.exe's quotes (named by its
+// flag, with that character); or one that holds a %NAME% pair, quoted or not.
+// After `orchestrate next`, any of these, or other text the shell would change
+// (shellWouldChange), outside a flag's value in double quotes
+// (nextQuotedFlagValues) is "next-text":
+// which of those words is the person's request is the agent's to know, so the
+// hook does not read it and names the request file.
+// The literal text of any other opaque word is checked for the same two. A
+// statement this check cannot read to the end is "unchecked" when its program
+// is aidlc, so it fails closed; any other statement passes as before.
+function cmdMetacharacterHazard(command: string): CmdHazard | null {
+  const reading = powerShellStatements(command);
+  for (const words of reading.statements) {
+    const found = aidlcCommandArgs(words);
+    if (found === null) continue;
+    const args = found.filter((word) => !word.redirect);
+    const next = nextVerbIndex(args);
+    const values = nextQuotedFlagValues(args, next);
+    const nextText = (index: number) => next >= 0 && index > next && !values.has(index);
+    for (let index = 0; index < args.length; index++) {
+      const word = args[index];
+      if (!word.opaque) continue;
+      const freeText = freeTextOpaque(args, index, next);
+      if (freeText !== null) return freeText;
+      // An opaque word's own text (not a grouping's) still counts: cmd.exe
+      // expands a %NAME% pair in it whatever PowerShell resolves, and a
+      // metacharacter in it may land outside cmd.exe's quotes.
+      if (CMD_VARIABLE_PAIR.test(word.value)) return { kind: "variable", flag: valueFlag(args, index) };
+      if (/[&|<>^]/.test(word.value)) return { kind: "expression", flag: valueFlag(args, index), request: false };
+    }
+    if (args.some((word, index) => nextText(index) && !word.opaque && shellWouldChange(word.value))) {
+      return { kind: "next-text" };
+    }
+    let line = "";
+    const owners: number[] = [];
+    args.forEach((word, index) => {
+      if (word.opaque || word.value === "") return;
+      const passed = /[ \t]/.test(word.value) ? `"${word.value}"` : word.value;
+      line += `${line === "" ? "" : " "}${passed}`;
+      while (owners.length < line.length) owners.push(index);
+    });
+    let quoted = false;
+    for (let at = 0; at < line.length; at++) {
+      const c = line[at];
+      if (c === '"') quoted = !quoted;
+      else if (!quoted && /[&|<>^]/.test(c)) {
+        if (nextText(owners[at])) return { kind: "next-text" };
+        return { kind: "metacharacter", flag: valueFlag(args, owners[at]), char: c };
+      }
+    }
+    const variable = CMD_VARIABLE_PAIR.exec(line);
+    if (variable !== null) {
+      if (nextText(owners[variable.index])) return { kind: "next-text" };
+      return { kind: "variable", flag: valueFlag(args, owners[variable.index]) };
+    }
+  }
+  if (reading.unreadable.some((words) => aidlcCommandArgs(words) !== null)) return { kind: "unchecked" };
+  return null;
+}
+
+// An AI-DLC engine command whose reply goes to a file: `> out.tmp`, `>>`, `1>`, `*>`,
+// or a pipe into Out-File, Set-Content, Add-Content, Tee-Object or tee. One agent
+// sent every reply of a whole run to .tmp files in the project root and read
+// them back (#2167). Measured live on Kiro IDE 1.2.37, the command result holds
+// the whole reply in Command Prompt and in PowerShell, so the file only leaves
+// copies behind and pays for each step twice. Read with both quote kinds as
+// quotes on every shell, so a > inside a value never counts; a stderr redirect,
+// a discarded stream and a reader pipe pass.
+const FILE_WRITER = /^(?:out-file|set-content|add-content|tee-object|tee)(?:\.exe)?$/i;
+const DISCARD = /^(?:\$null|nul|\/dev\/null)$/i;
+
+// With `redirectAmpersand`, an & right after > (`2>&1`, `>&2`) is the redirect's
+// and not a statement break. Only the bookkeeping read below asks for it; the
+// file-redirect refusal keeps its answers exactly as they were.
+function topLevelParts(text: string, separators: RegExp, redirectAmpersand = false): string[] {
+  const parts: string[] = [];
+  let quote: string | null = null;
+  let start = 0;
+  for (let at = 0; at < text.length; at++) {
+    const c = text[at];
+    if (quote !== null) {
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    const found = separators.exec(text.slice(at));
+    if (found !== null && found.index === 0) {
+      if (redirectAmpersand && found[0] === "&" && text[at - 1] === ">") continue;
+      parts.push(text.slice(start, at));
+      at += found[0].length - 1;
+      start = at + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+// The engine's own commands, whose replies are the steps: `aidlc engine ...`
+// (bare, .cmd or .exe, by path or not), the dispatcher file run by bun with
+// engine as its first argument, and an engine tool file run by bun directly. A
+// plain `aidlc version` or `aidlc doctor` printed to a file is the person's
+// business and passes.
+function isEngineCommand(segment: string): boolean {
+  const words = segment.trim().replace(/^[&.]\s+/, "").split(/\s+/).map((word) => word.replace(/^["']|["']$/g, ""));
+  const [program = "", first = "", second = ""] = words;
+  if (/(?:^|[\\/])aidlc(?:\.cmd|\.exe)?$/i.test(program)) return first.toLowerCase() === "engine";
+  if (!/(?:^|[\\/])bun(?:\.exe)?$/i.test(program)) return false;
+  const tool = /(?:^|[\\/])\.kiro[\\/]tools[\\/](aidlc[a-z-]*)\.ts$/i.exec(first)?.[1]?.toLowerCase();
+  if (tool === undefined) return false;
+  return tool === "aidlc" ? second.toLowerCase() === "engine" : true;
+}
+
+// Every target the segment's stdout is redirected to (`>`, `>>`, `1>`, `*>`),
+// unquoted; a > inside a quoted value is not one.
+function stdoutRedirectTargets(segment: string): string[] {
+  const targets: string[] = [];
+  let quote: string | null = null;
+  for (let at = 0; at < segment.length; at++) {
+    const c = segment[at];
+    if (quote !== null) {
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if (c !== ">") continue;
+    const before = segment[at - 1];
+    // 2> is the error stream; 1> and *> carry the reply.
+    if (before !== undefined && /[0-9]/.test(before) && before !== "1") continue;
+    let rest = segment.slice(at + 1);
+    if (rest.startsWith(">")) rest = rest.slice(1);
+    if (rest.startsWith("&")) continue;
+    const target = rest.trim().split(/\s+/)[0]?.replace(/^["']|["']$/g, "") ?? "";
+    if (target !== "") targets.push(target);
+  }
+  return targets;
+}
+
+function stdoutToFile(segment: string): boolean {
+  return stdoutRedirectTargets(segment).some((target) => !DISCARD.test(target));
+}
+
+function engineReplyToFile(command: string): boolean {
+  for (const statement of topLevelParts(command, /^(?:&&|\|\||;|\r?\n|&(?!>))/)) {
+    const pipeline = topLevelParts(statement, /^\|/);
+    if (!isEngineCommand(pipeline[0] ?? "")) continue;
+    if (stdoutToFile(pipeline[0])) return true;
+    if (pipeline.slice(1).some((part) => FILE_WRITER.test(part.trim().split(/\s+/)[0] ?? ""))) return true;
+  }
+  return false;
+}
+
+// An AI-DLC step command, `orchestrate next` or `orchestrate continue`: its
+// reply is the step the agent acts on whole, and it carries the stage's rules.
+function isStepCommand(segment: string): boolean {
+  if (!isEngineCommand(segment)) return false;
+  const words = segment.trim().replace(/^[&.]\s+/, "").split(/\s+/).map((word) => word.replace(/^["']|["')]+$/g, ""));
+  const at = words.findIndex((word) => /^orchestrate$/i.test(word) || /aidlc-orchestrate\.ts$/i.test(word));
+  return at >= 0 && /^(?:next|continue)$/i.test(words[at + 1] ?? "");
+}
+
+// A step reply that left the tool result: a pipe into any program, a capture
+// (`out=$(...)`, a backtick, `$r = (...)`, `$x = aidlc ...`) or a discarded
+// stream. In a second run reported on #2167 the agent piped 70 of 117 steps
+// through a filter that dropped rules_content, and the engine, which records a
+// delivery as it prints the step, kept naming the rules as delivered to that
+// chat. Nothing is refused here: catch-up forgets what the chat's last step
+// named (aidlc-rules-held.ts forgetRulesDelivered), so its next step carries the
+// text again. Read by structure with the parser above, never by program name: a
+// | inside a quoted value never counts, a step inside quotes is not read, and a
+// redirect to a file never gets here (engineReplyToFile stops that command
+// before it runs). The reported commands put `2>&1` before the pipe, so this
+// read keeps the & of a redirect inside its statement; the refusal's read is
+// left as it is.
+function stepReplyLeftResult(command: string): boolean {
+  for (const statement of topLevelParts(command, /^(?:&&|\|\||;|\r?\n|&(?!>))/, true)) {
+    const pipeline = topLevelParts(statement, /^\|/);
+    const capture = /^\s*(\$?[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?(\$\(|\(|`)?/.exec(pipeline[0] ?? "");
+    const segment = (pipeline[0] ?? "").slice(capture?.[0].length ?? 0);
+    if (!isStepCommand(segment)) continue;
+    const assigned = capture?.[1] !== undefined;
+    const substituted = capture?.[2] !== undefined && capture[2] !== "(";
+    const targets = stdoutRedirectTargets(segment);
+    const discarded = targets.length > 0 && targets.every((target) => DISCARD.test(target));
+    if (assigned || substituted || pipeline.length > 1 || discarded) return true;
+  }
+  return false;
+}
+
+// A request `next` takes from a file instead of the command line, so no shell
+// reads the person's words on the way (`next --request-file`).
+const REQUEST_FILE = `${REQUEST_TEXT_DIR}/request.txt`;
+
+// A fixed template: only a plain flag name and one of & | < > ^ are filled
+// in, never the value, so text in the value cannot add lines to the reason.
+// The person's request is never rewritten to pass: it goes through the file.
+function cmdMetacharacterRefusal(hazard: CmdHazard): string {
+  if (hazard.kind === "next-text") {
+    return (
+      "AIDLC stopped this command before it ran. Text after next holds characters that PowerShell or cmd.exe " +
+      "(the aidlc command runs through aidlc.cmd) can change before AI-DLC sees it. Write the person's request, " +
+      `exactly as they typed it, with your file tool to ${REQUEST_FILE} in this project, and run the same ` +
+      `command with --request-file ${REQUEST_FILE} in place of their words (and the -- before them, if any), ` +
+      "everything else on the line as it was. AI-DLC reads the file and removes it. A flag's value cannot go " +
+      "through the file: the value of a next flag that takes any word (such as --report), written before the " +
+      "request among the other flags, passes as one word holding & | < > ^ and no %, double or typographic quote, " +
+      "or trailing backslash, in double quotes inside the single quotes ('\"R&D\"'); leave other such characters out " +
+      "of a value you wrote, and ask the person how to write one they gave.\n"
+    );
+  }
+  if (hazard.kind === "unchecked") {
+    return (
+      "AIDLC stopped this command before it ran. Its aidlc arguments could not be checked for characters " +
+      "cmd.exe would act on (the aidlc command runs through aidlc.cmd). Run it again without the --% " +
+      "stop-parsing token or a block comment, with each value in quotes and every quote closed.\n"
+    );
+  }
+  const subject = hazard.kind === "expression" && hazard.request
+    ? "The request after next"
+    : hazard.flag === null
+    ? "A value"
+    : `The ${hazard.flag} value`;
+  if (hazard.kind === "expression") {
+    return (
+      `AIDLC stopped this command before it ran. ${subject} comes from a PowerShell variable or expression, ` +
+      "so AIDLC cannot check what cmd.exe would do with it (the aidlc command runs through aidlc.cmd). " +
+      "Write the value itself in single quotes, then run the command again.\n"
+    );
+  }
+  if (hazard.kind === "variable") {
+    return (
+      `AIDLC stopped this command before it ran. ${subject} holds a %NAME% pair, which cmd.exe ` +
+      "(the aidlc command runs through aidlc.cmd) would replace with that environment variable's value " +
+      "before AI-DLC sees it. Write it without the surrounding percent signs (for example APPDATA instead " +
+      "of %APPDATA%), then run the command again.\n"
+    );
+  }
+  return (
+    `AIDLC stopped this command before it ran. ${subject} would reach cmd.exe ` +
+    `(the aidlc command runs through aidlc.cmd) with ${hazard.char} outside its quotes, so cmd.exe would ` +
+    `${CMD_OPERATOR_EFFECTS[hazard.char]} instead of passing it as text. Write that value's inner double ` +
+    "quotes as single quotes (for example --details 'Use ''R & D'' team'), or leave the character out of " +
+    "a label you wrote, then run the command again.\n"
+  );
+}
+
+// --- PowerShell code in an AI-DLC command's arguments ---
+//
+// Every Kiro IDE agent's permissions run AI-DLC's own commands without a card
+// (the engine namespace and AI-DLC's tool scripts, on both channels). Their
+// ask rules catch `$`,
+// a backtick, `@(`, `@{`, redirects, `&` and line breaks, but a glob cannot
+// tell a bare grouping such as `--decision (Get-Content x)` from a quoted label
+// such as 'Approve (Recommended)'. PowerShell runs the grouping before the
+// command starts, so this adapter refuses an argument PowerShell builds by
+// running code (a grouping, $(...), @(...), @{...} or {...}, bare or inside
+// double quotes) on either channel's AI-DLC command. A quoted value passes.
+
+// The arguments of a statement in which bun runs one of the copy channel's
+// AI-DLC scripts, the dispatcher `aidlc.ts` or a tool `aidlc-<tool>.ts` in
+// the harness tools folder (also through `run`, and after a leading `$x =`).
+// Null for any other program.
+function copyChannelCommandArgs(words: PowerShellWord[]): PowerShellWord[] | null {
+  const start = words.length > 2 && words[0].source.startsWith("$") && words[1].source === "=" ? 2 : 0;
+  const program = words[start];
+  if (program === undefined || program.opaque || !/(?:^|[\\/])bun(?:\.exe)?$/i.test(program.value)) return null;
+  let at = start + 1;
+  if (words[at] !== undefined && !words[at].opaque && words[at].value === "run") at++;
+  const script = words[at];
+  if (
+    script === undefined || script.opaque ||
+    !/^(?:\.[\\/])?\.kiro[\\/]tools[\\/]aidlc(?:-[a-z0-9-]+)?\.ts$/i.test(script.value)
+  ) {
+    return null;
+  }
+  return words.slice(at + 1);
+}
+
+interface CodeArgumentHazard {
+  flag: string | null;
+  request: boolean;
+}
+
+// The first argument of an AI-DLC command (either channel), in any statement,
+// that PowerShell builds by running code. Null when there is none.
+function aidlcCodeArgumentHazard(command: string): CodeArgumentHazard | null {
+  for (const words of powerShellStatements(command).statements) {
+    const found = aidlcCommandArgs(words) ?? copyChannelCommandArgs(words);
+    if (found === null) continue;
+    const args = found.filter((word) => !word.redirect);
+    const index = args.findIndex((word) => word.code);
+    if (index < 0) continue;
+    const flag = valueFlag(args, index);
+    const next = args.findIndex(
+      (word, at) => at > 0 && !word.opaque && word.value === "next" && args[at - 1].value === "orchestrate",
+    );
+    return { flag, request: flag === null && next >= 0 && index > next };
+  }
+  return null;
+}
+
+// A fixed template: only a plain flag name is filled in, never the value.
+function aidlcCodeArgumentRefusal(hazard: CodeArgumentHazard): string {
+  const subject = hazard.request
+    ? "The request after next"
+    : hazard.flag === null
+    ? "A value"
+    : `The ${hazard.flag} value`;
+  return (
+    `AIDLC stopped this command before it ran. ${subject} is PowerShell code, which PowerShell would run ` +
+    "before the command starts. Write the value itself in single quotes, then run the command again.\n"
+  );
+}
+
+// The tool a hook payload names, from either channel's spelling, or null when
+// the payload cannot be read: then every member runs and judges it itself.
+function payloadToolName(input: string): string | null {
+  const raw = input.trim().length > 0 ? input : process.env.USER_PROMPT ?? "";
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    const name = parsed.tool_name ?? parsed.toolName;
+    return typeof name === "string" ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+// One registration, several targets (KIRO_HOOK_GROUPS). A member runs for the
+// tools its own registration selected. Every member runs, in order, even after
+// one refuses, as Kiro ran every hook; the call is refused when any member
+// refuses, and Kiro hands the agent the text on stderr, so it carries each
+// refusal once and nothing from a member that let the call through.
+async function runHookGroup(
+  members: ReadonlyArray<{ target: string; matcher: string }>,
+  input: string,
+  extraArgs: string[],
+): Promise<number> {
+  const toolName = payloadToolName(input);
+  const write = process.stderr.write;
+  const print = process.stdout.write;
+  let code = 0;
+  const refusals: string[] = [];
+  const failures: string[] = [];
+  // What each member gives the agent (Kiro reads a message card's stdout), one
+  // after the other on lines of their own, as Kiro joined separate cards.
+  const printed: string[] = [];
+  for (const member of members) {
+    if (toolName !== null && !new RegExp(member.matcher).test(toolName)) continue;
+    standsOutsideMemo = undefined;
+    let said = "";
+    let out = "";
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      said += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+      return true;
+    }) as typeof process.stderr.write;
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      out += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+      return true;
+    }) as typeof process.stdout.write;
+    let memberCode: number;
+    try {
+      memberCode = await run(member.target, input, extraArgs);
+    } catch (error) {
+      // A member that throws fails alone, as its own hook process did.
+      said += `${error instanceof Error ? error.stack ?? error.message : String(error)}\n`;
+      memberCode = 1;
+    } finally {
+      process.stderr.write = write;
+      process.stdout.write = print;
+    }
+    if (out !== "") printed.push(out);
+    if (memberCode === 2) {
+      code = 2;
+      if (said && !refusals.includes(said)) refusals.push(said);
+    } else if (memberCode !== 0) {
+      if (code === 0) code = memberCode;
+      if (said && !failures.includes(said)) failures.push(said);
+    }
+  }
+  if (printed.length > 0) {
+    process.stdout.write(printed.map((out, at) => at < printed.length - 1 && !out.endsWith("\n") ? `${out}\n` : out).join(""));
+  }
+  const text = code === 2 ? refusals : failures;
+  if (code !== 0 && text.length > 0) process.stderr.write(text.join(""));
+  return code;
+}
+
+// What Kiro would run after a write or a command, noted by the guard card that
+// let the call through and done by the next card that runs anyway (catch-up).
+// One file per call under the gitignored sessions folder; a card claims a file
+// by renaming it, so two chats' cards never do the same call twice.
+interface FileSnapshot {
+  exists: boolean;
+  size?: number;
+  mtimeMs?: number;
+  sha256?: string;
+}
+type PendingCall =
+  | { kind: "write"; at: number; session: string; tool: "Write" | "Edit"; path: string; before: FileSnapshot }
+  | { kind: "shell"; at: number; session: string; tool: string; command: string; records: Record<string, string[]> };
+
+// A write still unchanged when another call starts may still be running; it
+// waits this long for a later card, and a message or the turn's end ends it.
+const PENDING_WRITE_WAIT_MS = 10 * 60 * 1000;
+// A claim this old was left by a card that stopped before it finished.
+const STALE_CLAIM_MS = 60 * 1000;
+// Files up to this size are compared by content; larger ones by size and time.
+const HASHED_FILE_LIMIT = 8 * 1024 * 1024;
+
+function pendingCallsDir(projectDir: string): string {
+  return join(sessionsDir(projectDir), "kiro-ide-pending");
+}
+
+function fileSnapshot(path: string): FileSnapshot {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile()) return { exists: true, size: stat.size, mtimeMs: stat.mtimeMs };
+    const snapshot: FileSnapshot = { exists: true, size: stat.size, mtimeMs: stat.mtimeMs };
+    if (stat.size <= HASHED_FILE_LIMIT) {
+      snapshot.sha256 = createHash("sha256").update(readFileSync(path)).digest("hex");
+    }
+    return snapshot;
+  } catch {
+    return { exists: false };
+  }
+}
+
+function fileChangedSince(path: string, before: FileSnapshot): boolean {
+  const now = fileSnapshot(path);
+  if (!now.exists) return false;
+  if (!before.exists) return true;
+  if (before.sha256 !== undefined && now.sha256 !== undefined) return before.sha256 !== now.sha256;
+  return before.size !== now.size || before.mtimeMs !== now.mtimeMs;
+}
+
+// The record folders in every space, to tell which one a command made.
+function recordDirs(projectDir: string): Record<string, string[]> {
+  const records: Record<string, string[]> = {};
+  for (const space of listSpaces(projectDir)) records[space.name] = listIntentDirs(projectDir, space.name);
+  return records;
+}
+
+function writePendingCall(projectDir: string, call: PendingCall): void {
+  try {
+    const dir = pendingCallsDir(projectDir);
+    mkdirSync(dir, { recursive: true });
+    const name = `${String(call.at).padStart(15, "0")}-${process.pid}-${randomUUID().slice(0, 8)}.json`;
+    writeFileSync(join(dir, name), `${JSON.stringify(call)}\n`, { encoding: "utf-8", flag: "wx" });
+  } catch (error) {
+    recordHookDrop(projectDir, "kiro-adapter", `catch-up note: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+// The noted calls, oldest first, each claimed by this card.
+function claimPendingCalls(projectDir: string): Array<{ call: PendingCall; done: () => void; keep: () => void }> {
+  const dir = pendingCallsDir(projectDir);
+  let names: string[];
+  try {
+    names = readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+  const claimed: Array<{ call: PendingCall; done: () => void; keep: () => void }> = [];
+  for (const name of names) {
+    // A claim names the card's process and the time it claimed the call.
+    const open = /^(\d{15}-\d+-[0-9a-f]{8}\.json)(?:\.claim-\d+-(\d+))?$/.exec(name);
+    if (!open) continue;
+    if (open[2] !== undefined && Date.now() - Number(open[2]) < STALE_CLAIM_MS) continue;
+    const from = join(dir, name);
+    const mine = join(dir, `${open[1]}.claim-${process.pid}-${Date.now()}`);
+    try {
+      renameSync(from, mine);
+    } catch {
+      continue;
+    }
+    const done = () => {
+      try {
+        unlinkSync(mine);
+      } catch {
+        // Already gone.
+      }
+    };
+    let call: PendingCall;
+    try {
+      call = JSON.parse(readFileSync(mine, "utf-8")) as PendingCall;
+    } catch {
+      done();
+      continue;
+    }
+    claimed.push({
+      call,
+      done,
+      keep: () => {
+        try {
+          renameSync(mine, join(dir, open[1]));
+        } catch {
+          done();
+        }
+      },
+    });
+  }
+  return claimed;
+}
+
 export async function run(
   target: string,
   input: string,
   _extraArgs: string[] = [],
 ): Promise<number> {
+// guard-tool-call, person-message and after-shell run their members, each as
+// its own target. A call the guard card lets through is noted for the next card.
+const group = Object.hasOwn(KIRO_HOOK_GROUPS, target) ? KIRO_HOOK_GROUPS[target] : undefined;
+if (group) {
+  const code = await runHookGroup(group, input, _extraArgs);
+  if (target === "guard-tool-call" && code !== 2) await run(NOTE_CALL, input);
+  return code;
+}
+
 // LOAD-BEARING (not debug-only): this is the base dir for resolve(projectDir,
 // rawPath) that turns the IDE's workspace-relative write path into the absolute
 // path the core write-audit-log's record-root check needs — the core fix of this
-// harness. It also feeds hookDebug/recordHookDrop. Do not remove it.
+// harness. It also feeds hookDebug/recordHookDrop. Do not remove it. Kiro IDE
+// sets no project variable, and a compiled engine runs this file from its
+// runtime payload, so there it is the directory Kiro IDE ran the hook in.
 const projectDir = resolveProjectDirFromHook(import.meta.url);
 
 // Normalize the hook context for the payload-dependent targets. IDE 1.x
@@ -714,6 +1807,11 @@ hookDebug(projectDir, "kiro-adapter", "invoked", {
 });
 const promptEmpty = ide.prompt !== undefined && ide.prompt.trim() === "" &&
   (ide.malformedFields?.length ?? 0) === 0;
+// Nothing came on either channel: the host ran the hook but delivered no
+// context (stdin closed empty or never closed before the limit, USER_PROMPT
+// empty). Distinct from a payload whose prompt is "" (promptEmpty above).
+const noPayload = INPUT_TARGETS.has(target) && input.trim() === "" &&
+  (process.env.USER_PROMPT ?? "").trim() === "";
 
 // Persist the effective startup or event-local prompt identity under the existing gitignored
 // runtime dir so separate adapter processes can forward it to payload-free
@@ -784,7 +1882,52 @@ function toolTerminalInvocation(command: string): TerminalInvocation | null {
   const runner = match[1] ?? match[2] ?? match[3] ?? "";
   if (runner && !/(^|[\\/])bun(?:\.exe)?$/i.test(runner)) return null;
   const raw = (match[4] ?? "").trim();
-  return { raw, args: splitKiroCommandArgs(raw) };
+  // The words after `next` as the engine reads them: its launcher options
+  // taken off first (readOrchestratorLauncherOptions), as its main() does. A
+  // line that names a folder keeps them as typed, so the seam, which runs
+  // commands in this project only, never runs one meant for another.
+  const words = splitKiroCommandArgs(raw);
+  const launcher = readOrchestratorLauncherOptions(["next", ...words]);
+  return { raw, args: launcher.projectDir !== undefined ? words : launcher.args.slice(1) };
+}
+
+// Whether `latch` is this chat's terminal command of its recorded turn, read
+// before that turn is started again, with the chat named by the payload: then
+// no other shell call of the chat runs in that turn.
+function holdsThisTurn(latch: TerminalLatch | null, recordedTurn: number): latch is TerminalLatch {
+  return latch !== null && recordedTurn > 0 && latch.turn === recordedTurn && (ide.sessionId?.trim() ?? "") !== "";
+}
+
+// Who sent this UserPromptSubmit (kiroTurnOrigin), one reading for every hook
+// that the person's message runs.
+function messageOrigin(): ReturnType<typeof kiroTurnOrigin> {
+  return kiroTurnOrigin({
+    sessionId: ide.sessionId?.trim(),
+    chatSessionId: process.env.KIRO_SESSION_ID,
+    prompt: ide.userPrompt ?? "",
+    templates: KIRO_WORKFLOW_HOST_TEMPLATES,
+  });
+}
+
+// Whether a shell call is one the terminal-command refusal answers with the
+// command's output: the terminal command typed again, a lowering setter, or a
+// call naming a tool file.
+function getsTerminalRefusal(
+  invocation: TerminalInvocation | null,
+  lowering: ReturnType<typeof loweringGuardInvocation>,
+  rawCommand: string,
+): boolean {
+  return invocation !== null || Boolean(lowering) ||
+    /aidlc-(?:orchestrate|utility|knowledge)\.ts/i.test(rawCommand);
+}
+
+// The one same-turn shell check: refuses the call when this chat's terminal
+// command holds the turn, handing the output over again to a call the
+// terminal-command refusal answers.
+function refusesShellThisTurn(latch: TerminalLatch | null, recordedTurn: number, getsOutput: boolean): boolean {
+  if (!holdsThisTurn(latch, recordedTurn)) return false;
+  process.stderr.write(getsOutput ? terminalRefusal(latch) : sameTurnShellRefusal());
+  return true;
 }
 
 function terminalTyped(
@@ -809,37 +1952,6 @@ function runTerminalCommand(command: TerminalCommand): TerminalResult | null {
     };
   }
 
-  const compiledArgs = (() => {
-    if (command.source === "plugin-verb") {
-      if (command.subcommand === "plugin-list") {
-        return ["plugin", "list", ...forwarded];
-      }
-      if (command.subcommand === "plugin-sync") {
-        return ["plugin", "sync", ...forwarded];
-      }
-      if (command.subcommand === "select-plugins") {
-        return ["plugin", "select", ...forwarded];
-      }
-      if (command.subcommand === "plugin-validate") {
-        return ["plugin", "validate", ...forwarded];
-      }
-      if (command.subcommand === "plugin-build") {
-        return ["plugin", "build", ...forwarded];
-      }
-      if (command.subcommand === "help") return ["plugin", "help"];
-    }
-    if (command.source === "knowledge-verb") {
-      if (command.subcommand === "help") return ["knowledge", "help"];
-      return ["knowledge", command.subcommand, ...forwarded];
-    }
-    if (command.subcommand === "space-create") {
-      return ["space", "create", ...forwarded];
-    }
-    if (command.subcommand === "intent-create") {
-      return ["intent", "create", ...forwarded];
-    }
-    return [command.subcommand, ...forwarded];
-  })();
   const toolFile = command.source === "knowledge-verb"
     ? "aidlc-knowledge.ts"
     : "aidlc-utility.ts";
@@ -848,7 +1960,7 @@ function runTerminalCommand(command: TerminalCommand): TerminalResult | null {
   try {
     const result = Bun.spawnSync(
       executable
-        ? [executable, ...compiledArgs]
+        ? [executable, ...terminalDispatcherArgv(command)]
         : [
             process.execPath,
             join(".kiro", "tools", toolFile),
@@ -859,11 +1971,12 @@ function runTerminalCommand(command: TerminalCommand): TerminalResult | null {
         cwd: projectDir,
         stdout: "pipe",
         stderr: "pipe",
-        env: {
-          ...process.env,
+        // The command acts for the chat that typed it, even when this hook
+        // runs before record-human-turn has started that chat's session.
+        env: hookChildEnv(projectDir, ide.sessionId?.trim(), {
           AIDLC_PROJECT_DIR: projectDir,
           CLAUDE_PROJECT_DIR: projectDir,
-        },
+        }),
       },
     );
     return {
@@ -902,24 +2015,75 @@ function terminalLatchPath(sessionId: string): string {
   return join(terminalSessionDir(sessionId), "latch.json");
 }
 
+// Written once the core session-start has run for a chat's session, from
+// SessionStart or from the chat's first prompt. The retained marker is no
+// evidence of a start: earlier adapters wrote it on every prompt without one.
+function sessionStartedPath(sessionId: string): string {
+  return join(terminalSessionDir(sessionId), "session-started");
+}
+
+function sessionStarted(sessionId: string): boolean {
+  return existsSync(sessionStartedPath(sessionId));
+}
+
+function markSessionStarted(sessionId: string): void {
+  if (!sessionId) return;
+  try {
+    mkdirSync(terminalSessionDir(sessionId), { recursive: true });
+    writeFileSync(sessionStartedPath(sessionId), `${new Date().toISOString()}\n`, "utf-8");
+  } catch {
+    // Without the record the chat's next prompt starts the session again.
+  }
+}
+
+// A turn number a count can hold and still move on from.
+function usableTurn(turn: unknown): turn is number {
+  return typeof turn === "number" && Number.isSafeInteger(turn) && turn > 0 && turn < Number.MAX_SAFE_INTEGER - 1;
+}
+
+// The chat's recorded turn, or 0 when the count is missing or is not a usable
+// whole number (a count with anything after its digits is not one).
 function readTurn(sessionId: string): number {
   try {
-    const value = Number.parseInt(
-      readFileSync(turnCounterPath(sessionId), "utf-8").trim(),
-      10,
-    );
-    return Number.isFinite(value) && value >= 0 ? value : 0;
+    const text = readFileSync(turnCounterPath(sessionId), "utf-8").trim();
+    const turn = /^\d+$/.test(text) ? Number.parseInt(text, 10) : 0;
+    return usableTurn(turn) ? turn : 0;
   } catch {
     return 0;
   }
 }
 
+// Ends this chat's terminal hold: its latch is removed. False when it stays.
+function endTerminalHold(sessionId: string): boolean {
+  try {
+    rmSync(terminalLatchPath(sessionId), { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The one place a turn count starts or moves on. Starting it again (the count
+// was missing or unreadable) also drops the latch left beside it: a latch from
+// before the count was lost cannot be shown to be this turn's. A latch that
+// cannot be removed stays behind the new count, which starts past its turn. A
+// count that cannot be written takes the latch with it, so the previous turn's
+// latch does not match the turns after it.
 function bumpTurn(sessionId: string): number {
-  const turn = readTurn(sessionId) + 1;
+  const recorded = readTurn(sessionId);
+  let start = recorded;
+  if (recorded === 0 && !endTerminalHold(sessionId)) {
+    const latchTurn = readTerminalLatch(sessionId)?.turn;
+    start = usableTurn(latchTurn) ? latchTurn : 0;
+  }
+  const turn = start + 1;
   try {
     mkdirSync(terminalSessionDir(sessionId), { recursive: true });
     writeFileSync(turnCounterPath(sessionId), `${turn}\n`, "utf-8");
   } catch {
+    // When the latch cannot go either, both files are held: nothing here can
+    // move the turn on.
+    endTerminalHold(sessionId);
     return 0;
   }
   return turn;
@@ -947,59 +2111,93 @@ function notePromptCapability(sessionId: string): void {
     return;
   }
   process.stdout.write(
-    "Guard settings cannot be lowered for the active piece of work in this Kiro IDE session because this version does not provide the submitted message. To use a lower setting, update Kiro IDE or start a new piece of work from a scope whose default already uses that setting. You can still select strict or turn a fence on. An existing Change Control: relaxed|off line is renamed to Guard Policy without changing its value.\n",
+    "Guard settings cannot be lowered, and summary confirmation and plan approval cannot be turned off, for the active piece of work in this Kiro IDE session because this version does not provide the submitted message. To use a lower guard setting, update Kiro IDE or start a new piece of work from a scope whose default already uses that setting. " +
+      `${summaryConfirmationWayOut()} ${planApprovalWayOut()} You can still select strict or turn a fence on. An existing Change Control: relaxed|off line is renamed to Guard Policy without changing its value.\n`,
   );
 }
 
-function isLoweringGuardSwitch(key: string, value: string | undefined): boolean {
-  if (key === "guard-policy" || key === "change-control") {
-    return value === "relaxed" || value === "off";
-  }
-  return key.startsWith("guard.") &&
-    isSwitchableGuardFence(key.slice("guard.".length)) && value === "off";
+// The step that works now comes first: the recorded kill switch is the
+// person's own terminal command, and recording it refreshes no project files,
+// so it also covers the work running now. An updated build carries the typed
+// switch again.
+function summaryConfirmationWayOut(): string {
+  return `To turn summary confirmation off now, run \`${aidlcInvocation()} config flags --bypass AIDLC_DISABLE_SUMMARY_CONFIRMATION --local --yes\` in a terminal: it turns it off for all work in this project, including the work running now (run it again with \`--clear-bypass\` in place of \`--bypass\` to turn it back on). After you update Kiro IDE, you can instead type \`/aidlc config set summary-confirmation off\` yourself.`;
 }
 
-function hasLoweringGuardFlags(args: string[], allowFences: boolean): boolean {
-  return args.some((arg, index) => {
+// Plan approval off is read from what the person types or says, so this build
+// cannot carry the typed switch, and it keeps its plan picker either way. The
+// recorded switch still turns the Plan Approval check's refusals off now.
+function planApprovalWayOut(): string {
+  return `This Kiro IDE build still shows each plan here for you to approve; after you update Kiro IDE, you can type \`/aidlc config set plan-approval off\` to build plans without being asked. If the plan approval check refuses work wrongly meanwhile, run \`${aidlcInvocation()} config flags --bypass AIDLC_DISABLE_PLAN_APPROVAL_GUARD --local --yes\` in a terminal to turn that check off for all work in this project, including the work running now (run it again with \`--clear-bypass\` in place of \`--bypass\` to turn it back on).`;
+}
+
+// "summary" when the only lowering is summary confirmation off, which skips
+// the person's `Looks correct` check; "plan" when it is plan approval off;
+// "guard" when any guard setting lowers.
+type GuardLowering = "guard" | "summary" | "plan" | null;
+
+function loweringGuardSwitch(key: string, value: string | undefined): GuardLowering {
+  if (key === "guard-policy" || key === "change-control") {
+    return value === "relaxed" || value === "off" ? "guard" : null;
+  }
+  if (key === "summary-confirmation") return value === "off" ? "summary" : null;
+  // `guard.plan-approval` is the same switch as `plan-approval`.
+  if (key === "plan-approval" || key === "guard.plan-approval") return value === "off" ? "plan" : null;
+  return key.startsWith("guard.") &&
+    isSwitchableGuardFence(key.slice("guard.".length)) && value === "off" ? "guard" : null;
+}
+
+function loweringGuardFlags(args: string[], allowFences: boolean): GuardLowering {
+  let lowering: GuardLowering = null;
+  for (const [index, arg] of args.entries()) {
     const key = arg.toLowerCase();
-    if (!key.startsWith("--")) return false;
-    if (!allowFences && key !== "--guard-policy" && key !== "--change-control") return false;
-    return isLoweringGuardSwitch(key.slice(2), args[index + 1]?.toLowerCase());
-  });
+    if (!key.startsWith("--")) continue;
+    if (!allowFences && key !== "--guard-policy" && key !== "--change-control") continue;
+    const found = loweringGuardSwitch(key.slice(2), args[index + 1]?.toLowerCase());
+    if (found === "guard") return found;
+    lowering ??= found;
+  }
+  return lowering;
+}
+
+// The Guard Policy a `next` line lowers, read from the words as typed the way
+// the engine reads them: its launcher options off, then the flags it takes
+// (nextLineFlags). A word of the person's that looks like the flag, behind `--`
+// or not, lowers nothing.
+function nextLoweringGuardFlags(args: string[]): GuardLowering {
+  const own = readOrchestratorLauncherOptions(["next", ...args]).args.slice(1);
+  const taken = nextLineFlags(own).flatMap(({ token, value }) => (value === undefined ? [token] : [token, value]));
+  return loweringGuardFlags(taken, false);
 }
 
 function loweringGuardInvocation(
   rawCommand: string,
-): boolean {
+): GuardLowering {
   const match = rawCommand.trim().match(
     /^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"']*)\s+)*(?:(?:"([^"]+)"|'([^']+)'|(\S+))\s+)?["']?(\.kiro[\\/]tools[\\/]aidlc(?:-utility)?\.ts)["']?(?:\s+([\s\S]*))?$/i,
   );
-  if (match === null) return false;
+  if (match === null) return null;
   const runner = match[1] ?? match[2] ?? match[3] ?? "";
-  if (runner && !/(^|[\\/])bun(?:\.exe)?$/i.test(runner)) return false;
+  if (runner && !/(^|[\\/])bun(?:\.exe)?$/i.test(runner)) return null;
   const args = splitKiroCommandArgs(match[5] ?? "");
-  let lowering: boolean;
   if (match[4].toLowerCase().endsWith("aidlc-utility.ts")) {
     const verb = args[0]?.toLowerCase();
-    lowering = verb === "config-change" || verb === "scope-change"
-      ? hasLoweringGuardFlags(args.slice(1), true)
-      : verb === "intent-create" && hasLoweringGuardFlags(args.slice(1), false);
-  } else {
-    // The intent setter lives under the dispatcher's `engine` namespace; the
-    // public `aidlc config <section>` is machine configuration and never lowers.
-    if (args[0]?.toLowerCase() !== "engine") return false;
-    const noun = args[1]?.toLowerCase();
-    const verb = args[2]?.toLowerCase();
-    if (noun === "config" && verb === "set") {
-      lowering = isLoweringGuardSwitch(args[3]?.toLowerCase() ?? "", args[4]?.toLowerCase());
-    } else if (noun === "scope" && verb === "change") {
-      lowering = hasLoweringGuardFlags(args.slice(3), true);
-    } else {
-      lowering = noun === "intent" && verb === "create" &&
-        hasLoweringGuardFlags(args.slice(3), false);
-    }
+    if (verb === "config-change" || verb === "scope-change") return loweringGuardFlags(args.slice(1), true);
+    return verb === "intent-create" ? loweringGuardFlags(args.slice(1), false) : null;
   }
-  return lowering;
+  // The intent setter lives under the dispatcher's `engine` namespace; the
+  // public `aidlc config <section>` is machine configuration and never lowers.
+  if (args[0]?.toLowerCase() !== "engine") return null;
+  const noun = args[1]?.toLowerCase();
+  const verb = args[2]?.toLowerCase();
+  if (noun === "config" && verb === "set") {
+    // `next` folds further settings into the same set as `--<key> <value>` pairs.
+    const first = loweringGuardSwitch(args[3]?.toLowerCase() ?? "", args[4]?.toLowerCase());
+    const rest = loweringGuardFlags(args.slice(5), true);
+    return first === "guard" || rest === "guard" ? "guard" : first ?? rest;
+  }
+  if (noun === "scope" && verb === "change") return loweringGuardFlags(args.slice(3), true);
+  return noun === "intent" && verb === "create" ? loweringGuardFlags(args.slice(3), false) : null;
 }
 
 
@@ -1062,37 +2260,239 @@ function writeTerminalLatch(
   }
 }
 
+// Kiro IDE opens every new chat on Kiro's Default agent, which loads the aidlc
+// skill on its own judgement only (6 of 17 fresh chats, measured 2026-10-11);
+// the rest answer `/aidlc <words>` as a plain coding request. This member runs
+// on every typed line before the agent's first word and Kiro adds its stdout
+// to the agent's context, so when the line is AI-DLC's and no utility ran it
+// here, the agent hears the one first step: the engine's `next`, which reads
+// the recorded line (takePersonsOwnLine) and owns what follows. The entry word,
+// the words and the flags are the engine's own parse (nextArgsAreOnlyWords):
+// a line with a flag or verb stays the agent's, as today, and so does any
+// other line (`/aidlc-<runner>`, plain words). The engine reads the recorded
+// line only while no work is selected (a bare `next` with work under way is
+// the work's own continuation), so words typed while this chat's workflow
+// has a record are left to the agent as today: the aidlc agent's skill
+// passes them to `next` itself. A bare `/aidlc` is the resume gesture on
+// any path. A plan's name typed alone (`/aidlc bugfix`) is a line the bare
+// `next` does not read, so the step names the plan (nextArgsNameOnlyAPlan):
+// `next <plan>` asks what the work is for. On the aidlc agent the line
+// repeats what its skill already says.
+async function firstStepLine(prompt: string, pd: string, sessionId: string): Promise<string> {
+  const text = prompt.trim();
+  let step = "next";
+  const words = aidlcEntryWords(text);
+  if (words === null) return "";
+  if (words !== "") {
+    if (workflowRecordSelected(pd, sessionId)) return "";
+    try {
+      const { nextArgsAreOnlyWords, nextArgsNameOnlyAPlan } = await import("../tools/aidlc-orchestrate.ts");
+      const args = splitKiroCommandArgs(words);
+      if (!nextArgsAreOnlyWords(args)) {
+        const plan = nextArgsNameOnlyAPlan(args);
+        if (plan === null) return "";
+        step = `next ${plan}`;
+      }
+    } catch {
+      return "";
+    }
+  }
+  const run = `Run \`${aidlcInvocation()} engine orchestrate ${step}\` now and do only what it prints.`;
+  return `AI-DLC: this message is an AI-DLC request and AI-DLC has it on record. ${run}`;
+}
+
+// Whether the workflow this chat selects already has its record (the state
+// file the engine's bare `next` would read), judged the way the gate floor
+// judges it (enterHookWorkflow). Unreadable state counts as selected: the
+// line is then withheld rather than said where it may be wrong.
+function workflowRecordSelected(pd: string, sessionId: string): boolean {
+  try {
+    const workflow = enterHookWorkflow(pd, sessionId);
+    try {
+      return existsSync(stateFilePath(pd));
+    } finally {
+      workflow.restore();
+    }
+  } catch {
+    return true;
+  }
+}
+
 function terminalContext(result: TerminalResult): string {
-  return (
-    "SYSTEM (deterministic harness dispatch): The command " +
-    `\`/aidlc ${result.typed}\` has ALREADY been run by the harness. ` +
-    "It carries no workflow work. Relay the output below verbatim, then STOP. " +
-    "Do not call any AIDLC tool this turn.\n\n" +
-    `--- OUTPUT (exit ${result.exitCode}) ---\n${result.output}\n` +
-    "--- END OUTPUT ---\n"
-  );
+  return terminalCommandRelay(`/aidlc ${result.typed}`, result.output, result.exitCode);
 }
 
 function terminalRefusal(result: TerminalResult): string {
   return (
-    "AIDLC deterministic terminal command complete. The requested command has " +
-    "already run inside the hook, and this shell call is intentionally refused " +
+    "The requested command has already run inside the hook, and this shell call is refused " +
     "to keep Kiro's Windows shell transport from changing its UTF-8 output. " +
-    "Do not retry or run another AIDLC command this turn. Relay the output below " +
-    "verbatim to the user, then stop.\n\n" +
-    `--- OUTPUT (exit ${result.exitCode}) ---\n${result.output}\n` +
-    "--- END OUTPUT ---\n"
+    "Do not retry or run another shell command this turn. Relay the output below " +
+    `to the user ${relayAsTextBlock(result.output)}, then stop.\n\n` +
+    fenceCommandOutput(result.output, result.exitCode)
   );
 }
 
+// Why a lowering setter is refused on a build that does not provide the
+// person's message, with the way out.
+function loweringRefusal(refused: NonNullable<ReturnType<typeof loweringGuardInvocation>>): string {
+  return refused === "summary"
+    ? `Summary confirmation cannot be turned off for the active piece of work in this Kiro IDE session because this version does not provide the submitted message. ${summaryConfirmationWayOut()}\n`
+    : refused === "plan"
+    ? `Plan approval cannot be turned off for the active piece of work in this Kiro IDE session because this version does not provide the submitted message. ${planApprovalWayOut()}\n`
+    : "Guard settings cannot be lowered for the active piece of work in this Kiro IDE session because this version does not provide the submitted message. Update Kiro IDE or start a new piece of work from a scope whose default already uses the lower setting. You can still select strict or turn a fence on.\n";
+}
+
+// The terminal command's output already went to the agent to relay, so this
+// names the step and does not hand it over a second time. It quotes nothing
+// the command carried: its arguments can hold text from the repository.
+function sameTurnShellRefusal(): string {
+  return (
+    "AIDLC already ran this turn's terminal command and gave you its output to show the person, " +
+    "so no other shell command runs this turn. Relay that output and end the turn.\n"
+  );
+}
+
+// The guard card let this call through: note what Kiro would run after it, so
+// the next card does it (catch-up). A project whose hook files still register
+// the after-write or after-command card keeps that card doing it.
+if (target === NOTE_CALL) {
+  const toolName = ide.toolName ?? "";
+  const toolArgs = ide.toolArgs ?? {};
+  const session = ide.sessionId?.trim() || rememberedKiroIdeSessionId();
+  const ownCard = (file: string) => existsSync(join(projectDir, ".kiro", "hooks", file));
+  if (isKiroShellTool(toolName) && !ownCard("aidlc-after-shell.json")) {
+    writePendingCall(projectDir, {
+      kind: "shell",
+      at: Date.now(),
+      session,
+      tool: toolName,
+      command: typeof toolArgs.command === "string" ? toolArgs.command : "",
+      records: recordDirs(projectDir),
+    });
+  } else if (isAuditedWriteTool(toolName) && !ownCard("aidlc-write-audit-log.json")) {
+    const rawPath = inputPaths(toolArgs)[0];
+    const tool = canonicalWriteTool(toolName);
+    if (rawPath && tool !== "") {
+      const path = isAbsolute(rawPath) ? rawPath : resolve(projectDir, rawPath);
+      writePendingCall(projectDir, { kind: "write", at: Date.now(), session, tool, path, before: fileSnapshot(path) });
+    }
+  }
+  return 0;
+}
+
+// What Kiro used to run in a card of its own after each write and each command,
+// done first by the next card that runs anyway: before the checks of the next
+// call, before the person's message is recorded, before the turn's end is
+// judged. A write is recorded only when its file changed, with the session and
+// input the after-write card gave the audit and the sensors; a command runs the
+// after-shell pair, behind the same front gate, and hands the rebuild the record
+// a command made, as the command's output did, so the chat joins its work.
+async function catchUpPendingCalls(card: "call" | "message" | "turn-end"): Promise<void> {
+  for (const claimed of claimPendingCalls(projectDir)) {
+    const call = claimed.call;
+    try {
+      if (call.kind === "write") {
+        if (!fileChangedSince(call.path, call.before)) {
+          if (card === "call" && Date.now() - call.at < PENDING_WRITE_WAIT_MS) claimed.keep();
+          else claimed.done();
+          continue;
+        }
+        const event = {
+          hook_event_name: "PostToolUse",
+          session_id: call.session,
+          tool_name: call.tool,
+          tool_input: { file_path: call.path },
+        };
+        runCore("aidlc-write-audit-log.ts", event);
+        runCore("aidlc-run-sensors.ts", event);
+        claimed.done();
+        continue;
+      }
+      // A step reply the agent piped or captured away (stepReplyLeftResult) did
+      // not put its rules in front of it: forget what this chat's last step
+      // named, so its next step carries the text again (#2167).
+      if (stepReplyLeftResult(call.command)) forgetRulesDelivered(projectDir, call.session);
+      const now = recordDirs(projectDir);
+      const made = Object.entries(now).flatMap(([space, dirs]) =>
+        dirs.filter((dir) => !(call.records[space] ?? []).includes(dir)).map((dir) => ({ space, dir })));
+      const gate = await import("../tools/aidlc-hook-front-gate.ts");
+      const dirs = gate.frontGateProjectDirs(fileURLToPath(import.meta.url));
+      if (made.length === 0 && gate.FRONT_GATED_TARGETS.every((hook) => gate.frontGateSkips(hook, dirs))) {
+        claimed.done();
+        continue;
+      }
+      // Kiro gave no after-command output to the agent, and a message card's
+      // output is the agent's context, so none of it is passed on.
+      const print = process.stdout.write;
+      process.stdout.write = (() => true) as typeof process.stdout.write;
+      try {
+        await run("after-shell", JSON.stringify({
+          session_id: call.session,
+          hook_event_name: "PostToolUse",
+          cwd: projectDir,
+          tool_name: call.tool,
+          tool_input: { command: call.command },
+          tool_response: made.length === 1 ? `Intent created: ${made[0].dir} (space: ${made[0].space})\n` : "",
+        }));
+      } finally {
+        process.stdout.write = print;
+      }
+      claimed.done();
+    } catch (error) {
+      claimed.done();
+      recordHookDrop(projectDir, "kiro-adapter", `catch-up: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+if (target === CATCH_UP) {
+  let event = "";
+  try {
+    event = String((JSON.parse(input) as { hook_event_name?: unknown }).hook_event_name ?? "");
+  } catch {
+    // An unreadable payload is a tool call's card: the guard's checks judge it.
+  }
+  await catchUpPendingCalls(event === "UserPromptSubmit" ? "message" : "call");
+  return 0;
+}
+
 if (target === "verb-intercept") {
+  // Before a doctor request below runs, so it sees this message.
+  recordPreWorkflowHeartbeat(projectDir, "terminal-command");
+  // A prompt Kiro made is no turn of the person's (record-human-turn) and no
+  // terminal command, and it moves no turn on: the turn count counts the
+  // person's messages. It starts a run of its own, such as a finished workflow
+  // the person launched, so once the run the terminal command held has ended
+  // (its Stop closed the chat's turn), the hold ends too. While that run is
+  // still open, or for another chat's session, the hold stays.
+  if (messageOrigin().kind === "host") {
+    const chat = ide.sessionId?.trim() ?? "";
+    if (chat !== "" && !kiroIdeTurnOpen(projectDir, chat)) endTerminalHold(terminalSessionId());
+    return 0;
+  }
+  // Kiro's Command Prompt terminal dropped a reply over a second long (the
+  // engine noted it at exit): the person hears why once, with the answer to
+  // this message of theirs, and never again on this machine. A line handed
+  // over before a tool call was swallowed live; one that comes with the
+  // person's message is answered.
+  // Windows only (Kiro reads the terminal setting there); a test that points
+  // AI-DLC at a settings file of its own names the platform in the same seam.
+  if (process.platform === "win32" || process.env.AIDLC_TEST_KIRO_IDE_SETTINGS) {
+    const { kiroTerminalBreakWarning } = await import("../tools/aidlc-kiro-ide-terminal.ts");
+    const breakLine = kiroTerminalBreakWarning();
+    if (breakLine !== "") process.stdout.write(`${breakLine}\n`);
+  }
   const sessionId = terminalSessionId();
   const turn = bumpTurn(sessionId);
   recordPromptEmpty(sessionId, turn);
   notePromptCapability(sessionId);
   const invocation = promptTerminalInvocation(ide.prompt ?? "");
-  const command = classifyTerminalCommand(invocation.args);
-  if (command === null) return 0;
+  const command = classifyTerminalCommand(invocation.args, projectDir, ide.sessionId?.trim() || undefined);
+  if (command === null) {
+    const step = await firstStepLine(ide.prompt ?? "", projectDir, ide.sessionId?.trim() || sessionId);
+    if (step !== "") process.stdout.write(`${step}\n`);
+    return 0;
+  }
   const result = runTerminalCommand(command);
   if (result === null) return 0;
   writeTerminalLatch(sessionId, turn, invocation, result);
@@ -1101,8 +2501,16 @@ if (target === "verb-intercept") {
 }
 
 if (target === "terminal-command-guard") {
-  if ((ide.malformedFields?.length ?? 0) > 0) return 0;
   const tool = ide.toolName ?? "";
+  if ((ide.malformedFields?.length ?? 0) > 0) {
+    // A shell call whose tool input cannot be read still runs nothing in a
+    // turn the chat's terminal command holds; nothing else here reads it.
+    if (isKiroShellTool(tool) && (ide.sessionId?.trim() ?? "") !== "") {
+      const sessionId = terminalSessionId();
+      if (refusesShellThisTurn(readTerminalLatch(sessionId), readTurn(sessionId), false)) return 2;
+    }
+    return 0;
+  }
   if (!isKiroShellTool(tool)) {
     return 0;
   }
@@ -1112,29 +2520,76 @@ if (target === "terminal-command-guard") {
   const invocation = toolTerminalInvocation(rawCommand);
   const lowering = loweringGuardInvocation(rawCommand);
   const sessionId = terminalSessionId();
-  const turn = readTurn(sessionId) || bumpTurn(sessionId);
-  if (promptWasEmpty(sessionId, turn) && (
-    invocation !== null ? hasLoweringGuardFlags(invocation.args, false) : lowering
-  )) {
+  // Only a recorded turn can say a latch is this turn's (bumpTurn drops the
+  // latch when it has to start the count again).
+  const recordedTurn = readTurn(sessionId);
+  // Any other shell call in the turn the chat's terminal command ran in: the
+  // agent was told to relay the output and stop (terminalContext), and a call
+  // there can hand out the next stage on a turn that asked only for a terminal
+  // command, through the dispatcher, the native `aidlc`, or a name the shell
+  // builds at run time. No reading of the command decides which call is
+  // harmless, so none runs, and this comes before the checks below that would
+  // ask for a fixed call. The terminal command typed again gets the refusal
+  // that hands its output over once more; a lowering setter on a build that
+  // hides the message keeps its own refusal, which names the way out. Only the
+  // chat the payload names is
+  // judged; with no session in it, this stays out. (The engine's own guard for
+  // this, Branch 0, reads only the agent-v1 project-wide latch; the engine
+  // could tell this chat's latch from another's only by process ancestry,
+  // which one IDE window shares.)
+  const refused = invocation !== null ? nextLoweringGuardFlags(splitKiroCommandArgs(invocation.raw)) : lowering;
+  const held = readTerminalLatch(sessionId);
+  if (holdsThisTurn(held, recordedTurn) && refused !== null && promptWasEmpty(sessionId, recordedTurn)) {
+    process.stderr.write(loweringRefusal(refused));
+    return 2;
+  }
+  if (refusesShellThisTurn(held, recordedTurn, getsTerminalRefusal(invocation, lowering, rawCommand))) return 2;
+  // A lone carriage return, on any shell and any agent (a delegated call
+  // carries no agent identity, and this reads none). The agents' rules cannot
+  // name one (delegate-shell-deny.ts RISKY_SHELL_FORMS); a carriage return
+  // before a line feed is a line break, which they ask about.
+  if (/\r(?!\n)/.test(rawCommand)) {
     process.stderr.write(
-      "Guard settings cannot be lowered for the active piece of work in this Kiro IDE session because this version does not provide the submitted message. Update Kiro IDE or start a new piece of work from a scope whose default already uses the lower setting. You can still select strict or turn a fence on.\n",
+      "AIDLC stopped this command before it ran. It holds a carriage return: " +
+        "put the whole command on one line and run it again.\n",
     );
     return 2;
   }
-  const existing = readTerminalLatch(sessionId);
-  if (
-    existing?.turn === turn &&
-    (
-      invocation !== null ||
-      lowering ||
-      /aidlc-(?:orchestrate|utility|knowledge)\.ts/i.test(rawCommand)
-    )
-  ) {
+  // The agent's own transport, on any shell: the reply comes back whole in the
+  // command's result (see engineReplyToFile), so it runs the command on its own.
+  if (engineReplyToFile(rawCommand)) {
+    process.stderr.write(
+      "AIDLC stopped this command before it ran: it sends AI-DLC's reply to a file. Run the same AI-DLC command " +
+        "again on its own, with nothing after it that writes to a file, and read the reply from the command's " +
+        "result: it comes back whole.\n",
+    );
+    return 2;
+  }
+  // Before anything below runs a command: this call would not reach the
+  // engine as written (see cmdMetacharacterHazard).
+  const cmdHazard = isKiroPowerShellTool(tool) ? cmdMetacharacterHazard(rawCommand) : null;
+  if (cmdHazard !== null) {
+    process.stderr.write(cmdMetacharacterRefusal(cmdHazard));
+    return 2;
+  }
+  const codeHazard = isKiroPowerShellTool(tool) ? aidlcCodeArgumentHazard(rawCommand) : null;
+  if (codeHazard !== null) {
+    process.stderr.write(aidlcCodeArgumentRefusal(codeHazard));
+    return 2;
+  }
+  const turn = recordedTurn || bumpTurn(sessionId);
+  if (promptWasEmpty(sessionId, turn) && refused !== null) {
+    process.stderr.write(loweringRefusal(refused));
+    return 2;
+  }
+  // A count started again above leaves no latch that matches it.
+  const existing = recordedTurn > 0 ? held : null;
+  if (existing?.turn === turn && getsTerminalRefusal(invocation, lowering, rawCommand)) {
     process.stderr.write(terminalRefusal(existing));
     return 2;
   }
   if (invocation === null) return 0;
-  const command = classifyTerminalCommand(invocation.args);
+  const command = classifyTerminalCommand(invocation.args, projectDir, ide.sessionId?.trim() || undefined);
   if (command === null) return 0;
   const result = runTerminalCommand(command);
   if (result === null) return 0;
@@ -1148,39 +2603,6 @@ if (target === "terminal-command-guard") {
 // and the conversational Stop marker only when workflow state exists.
 // The adapter separately tracks empty prompts against the terminal turn so
 // lowering is refused when IDE 1.0.242 hides what the person typed.
-// --- block: the preToolUse human-presence floor ---
-//
-// Wired by aidlc-block.json (PreToolUse). Hard-blocks tool calls ONLY while
-// an approval gate is actually OPEN (a stage sits at [?] in the state file) and
-// no HUMAN_TURN has been recorded since the last gate resolution - the exit-2
-// floor behind the core handleApprove check. The gate-open predicate is
-// load-bearing: after a legitimate approval the resolution follows the turn's
-// HUMAN_TURN, and without it the floor would block the mandated same-turn
-// continuation into the next stage. Carve-outs mirror the core gate: autonomous
-// Construction (swarm/Bolt has no human at the gate) and the deterministic
-// off-switch. The IDE gives no cwd payload, so the project dir is process.cwd().
-// All read from disk. Fail-open on any read/parse error (advisory).
-if (target === "enforce-approval-gate") {
-  try {
-    const pd = process.cwd();
-    const sp = stateFilePath(pd);
-    const content = existsSync(sp) ? readFileSync(sp, "utf-8") : null;
-    // Carve-outs first: autonomous Construction, the deterministic off-switch,
-    // and no-open-gate (nothing awaits approval, so nothing to floor).
-    if (isAutonomousMode(content)) return 0;
-    if (humanPresenceGuardDisabled()) return 0;
-    if (!hasOpenGate(content)) return 0;
-    if (humanActedSinceGate(pd)) return 0; // a human acted at this gate
-    process.stderr.write(
-      "An approval gate is open and no human has acted since it opened. The gate " +
-        "requires a typed human turn before any tool call proceeds. Acknowledge the " +
-        "gate as a human, then continue.\n",
-    );
-    return 2; // Kiro reject contract: exit 2 + stderr BLOCKS the tool call.
-  } catch {
-    return 0; // advisory - any read/parse failure fails open
-  }
-}
 
 // Extract the absolute path of the file a write tool just touched from the
 // IDE's toolResult prose. Captured PostToolUse write inputs are empty, so this
@@ -1242,23 +2664,75 @@ function isFailedWriteResult(toolResult: string): boolean {
   );
 }
 
-// Map the IDE tool name to the canonical name the core hooks match on. Write
-// creates a (possibly new) file; str_replace/fs_append always target an
-// existing file → Edit (forces ARTIFACT_UPDATED in the core write-audit-log).
-function canonicalWriteTool(name: string): "Write" | "Edit" | "" {
-  if (name === "fs_write" || name === "create_file") return "Write";
-  if (
-    name === "str_replace" ||
-    name === "fs_append" ||
-    name === "delete_file" ||
-    name === "apply_patch" ||
-    name === "edit_file"
-  ) return "Edit";
-  return "";
+// The shared guards' Write/Edit/Bash shape for a Kiro write or shell call, or
+// null for any other tool. Kiro names the written text `text` (fs_write,
+// fs_append; `content` under the 2.6.1 `write`) and a replacement
+// `oldStr`/`newStr` (str_replace); the core reads `content` and
+// `old_string`/`new_string`.
+function guardToolCall(
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): { tool_name: string; tool_input: Record<string, unknown> } | null {
+  const writeTool = canonicalWriteTool(toolName);
+  if (writeTool) {
+    const paths = inputPaths(toolArgs);
+    const text = typeof toolArgs.text === "string"
+      ? toolArgs.text
+      : typeof toolArgs.content === "string" ? toolArgs.content : undefined;
+    return {
+      tool_name: writeTool,
+      tool_input: {
+        file_path: paths[0] ?? "",
+        paths,
+        ...(writeTool === "Write" && text !== undefined ? { content: text } : {}),
+        ...(toolName === "fs_append" && text !== undefined ? { new_string: text } : {}),
+        ...(typeof toolArgs.oldStr === "string" ? { old_string: toolArgs.oldStr } : {}),
+        ...(typeof toolArgs.newStr === "string" ? { new_string: toolArgs.newStr } : {}),
+        ...(toolArgs.replace_all === true ? { replace_all: true } : {}),
+      },
+    };
+  }
+  if (isKiroShellTool(toolName)) {
+    return {
+      tool_name: "Bash",
+      tool_input: { command: typeof toolArgs.command === "string" ? toolArgs.command : "" },
+    };
+  }
+  return null;
 }
 
-function mutationCapableTool(name: string): boolean {
-  return name.length > 0 && !PLAN_APPROVAL_SAFE_READ_TOOLS.has(name);
+// The directory a Kiro shell call runs in: its own `cwd`, which every captured
+// Kiro shell payload carries, else the project. Its relative paths resolve from
+// there; the core finds the project from AIDLC_PROJECT_DIR, not from this.
+function shellToolCwd(toolName: string, toolArgs: Record<string, unknown>): string {
+  return isKiroShellTool(toolName) && typeof toolArgs.cwd === "string" && toolArgs.cwd !== ""
+    ? resolve(projectDir, toolArgs.cwd)
+    : projectDir;
+}
+
+// What review-freeze and state-transition-guard cannot read in this call, or
+// null when they can. Every PreToolUse payload of the supported builds (Kiro
+// IDE 1.1.70, Kiro CLI 2.24.1 and later) names the tool and fills its input,
+// so a call they cannot read is refused rather than judged as one with no
+// target. A readable command that writes nothing still goes to the guards.
+function unreadableGuardCall(): string | null {
+  if (Object.keys(ide).length === 0) return "no hook payload arrived";
+  if ((ide.malformedFields?.length ?? 0) > 0) {
+    return `its hook payload is malformed (${ide.malformedFields?.join(", ")})`;
+  }
+  const toolName = ide.toolName ?? "";
+  if (toolName === "") return "its hook payload names no tool";
+  const toolArgs = ide.toolArgs ?? {};
+  if (canonicalWriteTool(toolName) !== "" && inputPaths(toolArgs).length === 0) {
+    return `${toolName} names no file`;
+  }
+  if (
+    isKiroShellTool(toolName) &&
+    (typeof toolArgs.command !== "string" || toolArgs.command.trim() === "")
+  ) {
+    return `${toolName} carries no command`;
+  }
+  return null;
 }
 
 function inputPaths(input: Record<string, unknown>): string[] {
@@ -1269,6 +2743,10 @@ function inputPaths(input: Record<string, unknown>): string[] {
   add(input.path);
   add(input.file_path);
   add(input.filePath);
+  // `delete_file` names its target `targetFile` and carries no other path field
+  // (every captured payload is {explanation, targetFile}). Without it a delete
+  // had no target, so Plan Approval treated it as an opaque mutation.
+  add(input.targetFile);
   if (Array.isArray(input.paths)) for (const path of input.paths) add(path);
   if (Array.isArray(input.operations)) {
     for (const operation of input.operations) {
@@ -1280,23 +2758,19 @@ function inputPaths(input: Record<string, unknown>): string[] {
 
 // Recover the delegated agent's identity from the hook payload.
 //
-// PRECEDENCE IS AN AUDIT-INTEGRITY PROPERTY, NOT A STYLE CHOICE. On IDE 1.x the
-// tool name itself carries the delegate as `subagent_<agent>` (#543) — a
-// platform-provided identity the delegate cannot author. It therefore WINS over
-// the result prose: an incorrect or prompt-injected `**Agent:** <other>` line in
-// agent-written output must not be able to misattribute a SUBAGENT_COMPLETED row
-// to a different persona while a more authoritative identity is available.
+// PRECEDENCE IS AN AUDIT-INTEGRITY PROPERTY, NOT A STYLE CHOICE. The platform
+// names the delegate in the dispatch itself — the `subagent_<agent>` tool name
+// (#543), `invoke_sub_agent`'s `tool_input.name`, or an `orchestrate_subagent`
+// stage's `role` — an identity the delegate cannot author. It therefore WINS
+// over the result prose: an incorrect or prompt-injected `**Agent:** <other>`
+// line in agent-written output must not be able to misattribute a
+// SUBAGENT_COMPLETED row to a different persona while a more authoritative
+// identity is available.
 //
 // The prose markers (`**Reviewer:** <name>` / `**Agent:** <name>`, #459) stay as
-// the fallback because they are the ONLY signal on the 0.12 `invoke_sub_agent`
-// shape, which carries no structured identity. They also still cover a
-// degenerate `subagent_` whose suffix is empty. With neither, "unknown".
-function extractAgentIdentity(toolResult: string, toolName = ""): string {
-  const structured =
-    toolName.startsWith("subagent_") && toolName !== "subagent_response"
-      ? toolName.slice("subagent_".length).trim()
-      : "";
-  if (structured !== "") return structured;
+// the fallback for a dispatch that names no delegate. With neither, "unknown".
+function extractAgentIdentity(toolResult: string, structured = ""): string {
+  if (structured.trim() !== "") return structured.trim();
   const lines = toolResult.split("\n").slice(0, 8);
   for (const line of lines) {
     const m = line.match(/^\s*\*\*(?:Reviewer|Agent)\s*:\*\*\s*(.+?)\s*$/);
@@ -1307,14 +2781,59 @@ function extractAgentIdentity(toolResult: string, toolName = ""): string {
 
 type Forward = { hook: string; input: Record<string, unknown> } | null;
 
+// A lowered Plan Approval check (Guard Policy relaxed or off, or the person's
+// own switch) lets changed content through once the plan is approved, as the
+// core guard does; it never supplies the first approval. These refusals are the
+// adapter's own, for payloads that hide their target, so they follow the same
+// rule: an approved plan that changed since is still approved here, through the
+// core's own continuation. An unreadable state keeps the check up.
+function loweredPlanCheckAdmitsApprovedWork(): boolean {
+  try {
+    const state = legacyPlanApprovalGuardState(projectDir);
+    if (!state.active || state.target === null) return false;
+    if (
+      !state.approved &&
+      (!codeGenerationExecutionAllowed(projectDir, state.target) || !everyUnitContinuesFromApproval(projectDir))
+    ) return false;
+    return codeGenerationPlanApprovalFence(projectDir, state.target, {
+      sessionId: resolvedPlanApprovalSessionId(ide),
+    }).decision === "stand-aside";
+  } catch {
+    return false;
+  }
+}
+
+// The chat session a prompt starts, when the prompt names a session other than
+// the one this adapter last saw. Set by the record-human-turn route.
+let promptSessionStart = "";
+
 function buildForward(): Forward {
+  // Ahead of the malformed-payload drop below: for these two guards an
+  // unreadable call is refused, whatever the workflow, fence or off-switch.
+  if (target === "review-freeze" || target === "state-transition-guard") {
+    const unreadable = unreadableGuardCall();
+    if (unreadable !== null) {
+      return {
+        hook: "__unreadable_guard_call__",
+        input: {
+          reason:
+            `AI-DLC cannot check this Kiro tool call: ${unreadable}. ` +
+            "AI-DLC supports Kiro IDE 1.1.70 or later and Kiro CLI 2.24.1 or later. If Kiro is older, update it; then try again.",
+        },
+      };
+    }
+  }
   if (PAYLOAD_TARGETS.has(target) && (ide.malformedFields?.length ?? 0) > 0) {
     recordHookDrop(
       projectDir,
       "kiro-adapter",
       `${target}: malformed hook context fields (${ide.malformedFields?.join(", ")}) — event not forwarded`,
     );
-    if (target === "plan-approval-guard") {
+    if (
+      target === "plan-approval-guard" &&
+      !ideStandsOutside(projectDir, resolvedPlanApprovalSessionId(ide)) &&
+      !loweredPlanCheckAdmitsApprovedWork()
+    ) {
       const malformedToolName = ide.toolName ?? "";
       if (
         readPlanApprovalLegacyWindows(projectDir).length > 0 &&
@@ -1331,23 +2850,7 @@ function buildForward(): Forward {
           },
         };
       }
-      let codeGenerationRelevant = false;
-      try {
-        const statePath = stateFilePath(projectDir);
-        if (existsSync(statePath)) {
-          const state = readFileSync(statePath, "utf-8");
-          const marker = readActiveDirectiveMarker(projectDir, state);
-          codeGenerationRelevant =
-            getField(state, "Current Stage")
-              ?.trim()
-              .toLowerCase()
-              .replace(/\s+/g, "-") === "code-generation" ||
-            marker?.stage === "code-generation";
-        }
-      } catch {
-        codeGenerationRelevant = false;
-      }
-      if (!codeGenerationRelevant) return null;
+      if (!codeGenerationIsCurrent(projectDir)) return null;
       return {
         hook: "__legacy_plan_approval_block__",
         input: {
@@ -1392,19 +2895,68 @@ function buildForward(): Forward {
     }
 
     case "record-human-turn": {
+      recordPreWorkflowHeartbeat(projectDir, "record-human-turn");
+      if (noPayload) {
+        // Whose message this was and what it said are unknown, so nothing is
+        // recorded as the person's: no turn, no message record, no session
+        // started or remembered. A turn with prompt "" would say they typed
+        // nothing, and presence minted here could be a prompt Kiro made. The
+        // record keeps that the hook ran and got nothing (doctor's drops), and
+        // the agent hears what to tell the person.
+        recordHookDrop(
+          projectDir,
+          "kiro-adapter",
+          `record-human-turn: no payload (nothing on stdin before it closed or within ${stdinTimeoutMs()} ms, no USER_PROMPT) - turn not recorded`,
+        );
+        process.stdout.write(`${NO_MESSAGE_AGENT_LINE}\n`);
+        return null;
+      }
       const eventSessionId = ide.sessionId?.trim();
+      // Who sent the turn (kiroTurnOrigin): a message Kiro's own chat record
+      // marks as its own, or one of Kiro's fixed workflow sentences (a Kiro
+      // Workflows step's brief opens with one), is the host's; a session other
+      // than the chat's decides nothing by itself, so a message typed in another
+      // chat tab stays the person's. A host's turn is a side worker's: it starts no session here, is not
+      // remembered as the chat, opens no turn, and the core hook records it as
+      // HOST_TURN with nothing of the person's on it. Anything unknown is the
+      // person's.
+      const origin = messageOrigin();
+      if (origin.kind === "host") {
+        return {
+          hook: "aidlc-record-human-turn.ts",
+          input: {
+            hook_event_name: "UserPromptSubmit",
+            session_id: eventSessionId || terminalSessionId(),
+            prompt: ide.userPrompt ?? "",
+            origin,
+          },
+        };
+      }
       const sessionId = terminalSessionId();
+      // Kiro IDE 1.1.14 runs no SessionStart hook when a chat starts, so a
+      // chat's first prompt is the first event that names its session. A prompt
+      // from a chat other than the last one seen, or from a chat never started,
+      // starts it. A host that does run SessionStart has already started it.
+      if (
+        eventSessionId &&
+        (eventSessionId !== rememberedKiroIdeSessionId() || !sessionStarted(eventSessionId))
+      ) {
+        promptSessionStart = eventSessionId;
+      }
       // Some IDE sessions submit real prompt events without a workspace
       // SessionStart callback. Retain only an event-supplied identity here;
       // never manufacture a current-session marker from the legacy fallback.
       if (eventSessionId) rememberKiroIdeSessionId(eventSessionId);
+      // The chat's turn is open until its Stop, so `next` can tell which chats
+      // may be running a command (#2023, aidlc-rules-held.ts).
+      noteKiroIdeTurn(projectDir, eventSessionId, true);
       recordPromptEmpty(sessionId, readTurn(sessionId) || bumpTurn(sessionId));
-      if (promptEmpty) {
+      if (promptEmpty && !ideStandsOutside(projectDir, resolvedPlanApprovalSessionId(ide))) {
         try {
           const migration = normalizeRetiredGuardPolicyField(projectDir, sessionId);
           if (migration.normalized) {
             process.stdout.write(
-              `SYSTEM (AIDLC Guard Policy migration): kept ${migration.value} and renamed the active intent's retired Change Control field to Guard Policy.\n`,
+              `AIDLC Guard Policy migration: kept ${migration.value} and renamed the active intent's retired Change Control field to Guard Policy.\n`,
             );
           }
         } catch (error) {
@@ -1435,6 +2987,10 @@ function buildForward(): Forward {
           hook_event_name: "UserPromptSubmit",
           session_id: sessionId,
           prompt: ide.userPrompt ?? "",
+          origin,
+          // verb-intercept, beside this hook, runs a command the person typed
+          // and hands the agent its output itself.
+          relays_terminal_output: true,
         },
       };
     }
@@ -1457,7 +3013,8 @@ function buildForward(): Forward {
       const activeWriteWindows = readPlanApprovalLegacyWindows(projectDir);
       if (
         activeWriteWindows.length > 0 &&
-        (toolName === "" || mutationCapableTool(toolName))
+        (toolName === "" || mutationCapableTool(toolName)) &&
+        !ideStandsOutside(projectDir, resolvedPlanApprovalSessionId(ide))
       ) {
         let recoverySession = resolvedPlanApprovalSessionId(ide);
         try {
@@ -1484,6 +3041,23 @@ function buildForward(): Forward {
           },
         };
       }
+      // A call to one of the person's MCP servers goes to the core guard marked
+      // as theirs, which runs it like their other requests at any point of Code
+      // Generation; Kiro's own card and their Kiro settings decide it. It never
+      // takes the argument-less write checks below, which are for Kiro's writes.
+      if (isKiroMcpTool(toolName)) {
+        return {
+          hook: "aidlc-plan-approval-guard.ts",
+          input: {
+            hook_event_name: "PreToolUse",
+            tool_name: toolName,
+            tool_input: toolArgs,
+            cwd: projectDir,
+            // Set here, outside the agent's input.
+            aidlc_external_tool: "mcp",
+          },
+        };
+      }
       // Delegation is attributable and must NOT be treated as opaque: falling into the
       // block below either refuses it outright or returns null (no mediation at all),
       // and both are wrong. Excluding it here lets control reach the delegation forward,
@@ -1501,7 +3075,7 @@ function buildForward(): Forward {
             )
           )
         );
-      if (opaqueMutation) {
+      if (opaqueMutation && !ideStandsOutside(projectDir, resolvedPlanApprovalSessionId(ide))) {
         const approvalSession = resolvedPlanApprovalSessionId(ide);
         const state = legacyPlanApprovalGuardState(projectDir);
         const writeWindows = readPlanApprovalLegacyWindows(projectDir);
@@ -1605,11 +3179,42 @@ function buildForward(): Forward {
             },
           };
         }
+        // An approved plan that changed since, under a lowered check, builds on.
+        if (state.active && !state.approved && state.target !== null && loweredPlanCheckAdmitsApprovedWork()) {
+          try {
+            beginCodeGeneration(projectDir, state.target);
+          } catch (error) {
+            return {
+              hook: "__legacy_plan_approval_block__",
+              input: {
+                reason:
+                  `Legacy Code Generation could not start its protected authority: ${
+                    error instanceof Error ? error.message : String(error)
+                  }`,
+              },
+            };
+          }
+          return null;
+        }
+        // Under a lowered check the person's answer accepts source drift, so
+        // the plan is not shown again: the checks below wait while the question
+        // is open, and name the answer's own write once the person has replied.
+        let lowered = false;
+        if (state.active && !state.approved && !state.sourceFloorValid && state.target !== null) {
+          try {
+            lowered = codeGenerationPlanApprovalFence(projectDir, state.target, {
+              sessionId: resolvedPlanApprovalSessionId(ide),
+            }).decision === "stand-aside";
+          } catch {
+            lowered = false;
+          }
+        }
         if (
           state.active &&
           !state.approved &&
           !state.sourceFloorValid &&
-          !LEGACY_PLANNING_WRITE_TOOLS.has(toolName)
+          !lowered &&
+          !isLegacyPlanningWriteTool(toolName)
         ) {
           // The canonical planning writes stay open: re-presenting the plan is
           // the remedy, and it is a questions-file write. Blocking it here made
@@ -1655,6 +3260,7 @@ function buildForward(): Forward {
               },
             };
           }
+          if (loweredPlanCheckAdmitsApprovedWork()) return null;
         }
         if (
           state.active &&
@@ -1662,7 +3268,7 @@ function buildForward(): Forward {
           (
             toolName === "" ||
             isKiroShellTool(toolName) ||
-            toolName === "fs_append"
+            isKiroAppendTool(toolName)
           )
         ) {
           return {
@@ -1680,7 +3286,7 @@ function buildForward(): Forward {
           if (
             state.active &&
             !state.approved &&
-            !LEGACY_PLANNING_WRITE_TOOLS.has(toolName)
+            !isLegacyPlanningWriteTool(toolName)
           ) {
             return {
               hook: "__legacy_plan_approval_block__",
@@ -1691,7 +3297,7 @@ function buildForward(): Forward {
             };
           }
           if (
-            LEGACY_PLANNING_WRITE_TOOLS.has(toolName) &&
+            isLegacyPlanningWriteTool(toolName) &&
             state.target !== null
           ) {
             try {
@@ -1724,11 +3330,26 @@ function buildForward(): Forward {
           // denying here is what kept a Windows shell (`execute_pwsh`) from ever
           // running `aidlc-orchestrate.ts next` to start one.
           if (state.active && Object.keys(toolArgs).length > 0 && !isKiroShellTool(toolName)) {
+            // A populated payload with no path the adapter can read goes to the
+            // core guard under its own name, which decides an unlisted tool as
+            // it does on every harness: held before approval, run after it.
+            // A payload with no tool name gives the guard nothing to decide.
+            if (toolName === "") {
+              return {
+                hook: "__legacy_plan_approval_block__",
+                input: {
+                  reason:
+                    "Plan Approval blocked a mutation-capable payload whose target path is missing or unsupported.",
+                },
+              };
+            }
             return {
-              hook: "__legacy_plan_approval_block__",
+              hook: "aidlc-plan-approval-guard.ts",
               input: {
-                reason:
-                  "Plan Approval blocked a mutation-capable payload whose target path is missing or unsupported.",
+                hook_event_name: "PreToolUse",
+                tool_name: toolName,
+                tool_input: toolArgs,
+                cwd: projectDir,
               },
             };
           }
@@ -1740,7 +3361,7 @@ function buildForward(): Forward {
         }
       }
       if (toolName === "") return null;
-      if (PLAN_APPROVAL_SAFE_READ_TOOLS.has(toolName)) return null;
+      if (isPlanApprovalSafeReadTool(toolName)) return null;
       if (writeTool) {
         return {
           hook: "aidlc-plan-approval-guard.ts",
@@ -1765,53 +3386,56 @@ function buildForward(): Forward {
               command:
                 typeof toolArgs.command === "string" ? toolArgs.command : "",
             },
-            cwd: projectDir,
+            cwd: shellToolCwd(toolName, toolArgs),
+            // The guard reads a PowerShell command the way PowerShell runs it.
+            ...(isKiroPowerShellTool(toolName) ? { aidlc_shell: "powershell" } : {}),
           },
         };
       }
-      let directAgent =
-        [
-          toolArgs.name,
-          toolArgs.subagent_type,
-          toolArgs.agent,
-          toolArgs.agent_name,
-          toolArgs.role,
-        ].find((value): value is string =>
-          typeof value === "string" && value.trim().length > 0
-        )?.trim() ??
-        (
-          toolName.startsWith("subagent_") &&
-            toolName !== "subagent_response"
-            ? toolName.slice("subagent_".length).trim()
-            : ""
-        );
-      if (toolName === "invoke_sub_agent" && directAgent === "") {
-        // The old generic dispatch shape does not always expose the target.
-        // Treat it as guarded generation rather than letting an ambiguous
-        // trusted-agent dispatch bypass the Code Generation floor.
-        directAgent = "aidlc-developer-agent";
-      }
-      if (
-        directAgent === "aidlc-developer-agent" ||
-        toolName === "invoke_sub_agent"
-      ) {
-        const prompt =
-          [toolArgs.prompt, toolArgs.task, toolArgs.description]
-            .find((value): value is string =>
-              typeof value === "string" && value.trim().length > 0
-            ) ?? "";
-        return {
-          hook: "aidlc-plan-approval-guard.ts",
-          input: {
-            hook_event_name: "PreToolUse",
-            tool_name: "Task",
-            tool_input: {
-              subagent_type: directAgent,
-              prompt,
+      if (isKiroDelegationTool(toolName)) {
+        const generic = isKiroGenericDelegationTool(toolName);
+        const named = kiroDelegationTargets(toolName, toolArgs);
+        // A generic dispatch that names no delegate (or a pipeline with no
+        // stage) is treated as guarded generation rather than letting an
+        // ambiguous trusted-agent dispatch bypass the Code Generation floor.
+        const targets = (named.length > 0
+          ? named
+          : [{ agent: "", prompt: firstNonBlank([toolArgs.task]), stage: "" }]
+        ).map((t) => generic && t.agent === "" ? { ...t, agent: "aidlc-developer-agent" } : t);
+        const taskInput = (t: KiroDelegationTarget) => ({
+          hook_event_name: "PreToolUse",
+          tool_name: "Task",
+          tool_input: { subagent_type: t.agent, prompt: t.prompt },
+          cwd: projectDir,
+        });
+        const developers = targets.filter((t) => t.agent === "aidlc-developer-agent");
+        // The core guard decides, and starts generation for, one dispatch at a
+        // time. A pipeline carrying two developer stages would be decided stage
+        // by stage, so a later refusal could leave an earlier start recorded;
+        // during Code Generation, refuse it before any stage is decided. Outside
+        // that stage the core guard allows every dispatch, so the pipeline goes
+        // through as it would without AI-DLC.
+        if (developers.length > 1 && codeGenerationIsCurrent(projectDir) && !ideStandsOutside(projectDir, resolvedPlanApprovalSessionId(ide))) {
+          return {
+            hook: "__legacy_plan_approval_block__",
+            input: {
+              reason:
+                "Plan Approval decides one aidlc-developer-agent per dispatch: " +
+                "send each developer stage in its own orchestrate_subagent call.",
             },
-            cwd: projectDir,
-          },
-        };
+          };
+        }
+        // Outside Code Generation, several developer stages go to the core guard
+        // as one dispatch carrying every developer stage's prompt: a plan marker
+        // on any stage then makes the whole pipeline a guarded dispatch, rather
+        // than the first stage's prompt deciding for the rest.
+        const forwarded = developers.length > 1
+          ? { ...developers[0], prompt: developers.map((t) => t.prompt).join("\n") }
+          : developers[0] ?? (generic ? targets[0] : undefined);
+        if (forwarded) {
+          return { hook: "aidlc-plan-approval-guard.ts", input: taskInput(forwarded) };
+        }
+        if (generic) return null;
       }
       return {
         hook: "aidlc-plan-approval-guard.ts",
@@ -1824,6 +3448,27 @@ function buildForward(): Forward {
       };
     }
 
+    // Kiro runs a project PreToolUse hook on a delegated agent's own calls too,
+    // under the conductor's session and with no agent identity (measured on
+    // IDE 1.2.4), so both guards judge a delegate's call as the conductor's.
+    case "review-freeze":
+    case "state-transition-guard": {
+      const toolArgs = ide.toolArgs ?? {};
+      const call = guardToolCall(ide.toolName ?? "", toolArgs);
+      if (call === null) return null;
+      return {
+        hook: target === "review-freeze"
+          ? "aidlc-review-freeze.ts"
+          : "aidlc-state-transition-guard.ts",
+        input: {
+          hook_event_name: "PreToolUse",
+          ...call,
+          cwd: shellToolCwd(ide.toolName ?? "", toolArgs),
+          // Both guards read a PowerShell command the way PowerShell runs it.
+          ...(isKiroPowerShellTool(ide.toolName ?? "") ? { aidlc_shell: "powershell" } : {}),
+        },
+      };
+    }
     case "audit-and-sensors": {
       // postToolUse(write) → write-audit-log THEN run-sensors (both ship core).
       // Captured PostToolUse write inputs are empty, so the file path comes
@@ -1941,6 +3586,7 @@ function buildForward(): Forward {
         hook: "__audit_and_sensors__", // handled specially below (two hooks)
         input: {
           hook_event_name: "PostToolUse",
+          session_id: ide.sessionId?.trim() || rememberedKiroIdeSessionId(),
           tool_name: canon,
           tool_input: { file_path: filePath },
         },
@@ -1975,6 +3621,7 @@ function buildForward(): Forward {
         hook: "aidlc-sync-workflow-state.ts",
         input: {
           hook_event_name: "PostToolUse",
+          session_id: ide.sessionId?.trim() || rememberedKiroIdeSessionId(),
           tool_name: "TaskUpdate",
           tool_input: { source: "ide-audit-sync" },
         },
@@ -1982,11 +3629,11 @@ function buildForward(): Forward {
     }
 
     case "log-subagent": {
-      // IDE 1.x has emitted both `invoke_sub_agent` and `subagent_<agent>` for
-      // real delegate completions (#543, live on 1.0.89-1.0.138).
+      // Kiro has emitted `invoke_sub_agent`, `subagent_<agent>` and, on Kiro CLI,
+      // `orchestrate_subagent` for real delegate completions (#543).
       //
       // DIVISION OF RESPONSIBILITY: the v2 matcher is deliberately BROAD
-      // (`^(subagent_.+|invoke_sub_agent)$`) so a fork-added delegate whose
+      // (`^(subagent_.+|invoke_sub_agent|orchestrate_subagent)$`) so a fork-added delegate whose
       // name does not end in `-agent` still reaches this adapter; narrowing the
       // regex there would silently drop those completions. The exclusion of
       // `subagent_response` — the empty "Response recorded." shell that carries
@@ -2008,16 +3655,12 @@ function buildForward(): Forward {
         return null;
       }
 
-      const isSubagentCompletion =
-        toolName === "invoke_sub_agent" ||
-        (toolName.startsWith("subagent_") && toolName !== "subagent_response");
-      if (!isSubagentCompletion) return null;
+      if (!isKiroDelegationTool(toolName)) return null;
 
-      // Identity comes from the structured `subagent_<agent>` tool name when the
+      // Identity comes from the dispatch's own structured field when the
       // platform supplies one, and only otherwise from the result's
-      // `**Reviewer:**` / `**Agent:**` prose (#459) — the sole signal on the 0.12
-      // `invoke_sub_agent` shape. Agent-authored prose must not override a
-      // platform-provided identity. Forward the result text so
+      // `**Reviewer:**` / `**Agent:**` prose (#459). Agent-authored prose must
+      // not override a platform-provided identity. Forward the result text so
       // SUBAGENT_COMPLETED also carries an output snippet.
       //
       // An EMPTY result on an otherwise recognized completion must NOT
@@ -2031,16 +3674,59 @@ function buildForward(): Forward {
         );
         return null;
       }
-      return {
-        hook: "aidlc-log-subagent.ts",
-        input: {
+      const sessionId = ide.sessionId?.trim() || rememberedKiroIdeSessionId();
+      const completion = (t: KiroDelegationTarget | undefined) => {
+        const output = isKiroPipelineDelegationTool(toolName)
+          ? orchestrateStageOutput(result, t?.stage ?? "")
+          : result;
+        return {
           hook_event_name: "SubagentStop",
-          session_id: ide.sessionId?.trim() || rememberedKiroIdeSessionId(),
-          agent_type: extractAgentIdentity(result, toolName),
+          session_id: sessionId,
+          agent_type: extractAgentIdentity(output, t?.agent ?? ""),
           agent_id: "",
-          last_assistant_message: result,
-        },
+          last_assistant_message: output,
+        };
       };
+      const targets = kiroDelegationTargets(toolName, ide.toolArgs ?? {});
+      if (targets.length === 0) {
+        recordHookDrop(
+          projectDir,
+          "kiro-adapter",
+          "log-subagent: orchestrate_subagent payload names no stage — SUBAGENT_COMPLETED not recorded",
+        );
+        return null;
+      }
+      // Kiro answers a dispatch to an agent it has no file for with this one
+      // line and no other sign of failure (measured on Kiro CLI 2.31.0 and IDE
+      // 1.3.0). Nothing ran, so nothing finished: a completion row would read as
+      // that agent having done its work.
+      const ran: Array<{ target: KiroDelegationTarget; input: ReturnType<typeof completion> }> = [];
+      for (const t of targets) {
+        const input = completion(t);
+        if (t.agent === "" || input.last_assistant_message.trim() !== `Agent '${t.agent}' not found in registry`) {
+          ran.push({ target: t, input });
+          continue;
+        }
+        recordHookDrop(
+          projectDir,
+          "kiro-adapter",
+          `log-subagent: Kiro has no agent named ${t.agent} — SUBAGENT_COMPLETED not recorded`,
+        );
+      }
+      if (ran.length === 0) return null;
+      // A pipeline finishes every stage in one result: one row per stage, the
+      // last through the ordinary forward.
+      for (const { target: t, input } of ran.slice(0, -1)) {
+        const r = runCore("aidlc-log-subagent.ts", input);
+        if (r.code !== 0) {
+          recordHookDrop(
+            projectDir,
+            "kiro-adapter",
+            `log-subagent: stage ${t.stage || t.agent} not recorded: ${r.stderr.trim() || `exit ${r.code}`}`,
+          );
+        }
+      }
+      return { hook: "aidlc-log-subagent.ts", input: ran[ran.length - 1].input };
     }
 
     case "continue-workflow":
@@ -2080,8 +3766,9 @@ function buildForward(): Forward {
       // what the human sees.
       // Modern Stop carries the exact chat identity. Prefer it over the
       // workspace-global SessionStart marker so concurrent chats cannot consume
-      // one another's post-create handoff receipt; retain the marker for legacy
-      // agentStop and broken modern channels.
+      // one another's post-create or post-switch handoff receipt; retain the
+      // marker for legacy agentStop and broken modern channels.
+      noteKiroIdeTurn(projectDir, ide.sessionId?.trim(), false);
       return {
         hook: "aidlc-continue-workflow.ts",
         input: {
@@ -2127,13 +3814,21 @@ function runCore(
           join(HOOKS_DIR, hookFile),
         ]
       : [process.execPath, join(HOOKS_DIR, hookFile)];
+  // The core hook runs from the same payload, so hand it this adapter's project
+  // rather than let it derive one from its own path.
+  const env = {
+    ...process.env,
+    AIDLC_PROJECT_DIR: projectDir,
+    CLAUDE_PROJECT_DIR: projectDir,
+  };
   const r = Bun.spawnSync(command, {
     stdin: Buffer.from(JSON.stringify(input), "utf-8"),
     stdout: "pipe",
     stderr: "pipe",
+    cwd: projectDir,
     env: authorityToken
-      ? { ...process.env, AIDLC_INTERNAL_HUMAN_TURN_TOKEN: authorityToken }
-      : process.env,
+      ? { ...env, AIDLC_INTERNAL_HUMAN_TURN_TOKEN: authorityToken }
+      : env,
   });
   return {
     stdout: new TextDecoder("utf-8").decode(
@@ -2144,13 +3839,22 @@ function runCore(
   };
 }
 
+// The turn's end is judged on what its last write or command did.
+if (target === "continue-workflow") await catchUpPendingCalls("turn-end");
 const fwd = buildForward();
 if (fwd === null) {
   hookDebug(projectDir, "kiro-adapter", "forward: null (no-op)", { target });
   return 0;
 }
 if (fwd.hook === "__legacy_plan_approval_block__") {
+  // The switch that turns the Plan Approval check off turns the adapter's own
+  // refusals off too, as it turns off the core guard before it reads anything.
+  if (resolveProjectFlag("AIDLC_DISABLE_PLAN_APPROVAL_GUARD", process.env, projectDir) === "1") return 0;
   process.stderr.write(`${String(fwd.input.reason ?? "Plan Approval blocked this tool.")}\n`);
+  return 2;
+}
+if (fwd.hook === "__unreadable_guard_call__") {
+  process.stderr.write(`${String(fwd.input.reason)}\n`);
   return 2;
 }
 hookDebug(projectDir, "kiro-adapter", "forward", {
@@ -2165,7 +3869,8 @@ if (fwd.hook === "__audit_and_sensors__") {
     (fwd.input.tool_input as { file_path?: string } | undefined)?.file_path ?? "";
   if (
     filePath &&
-    Object.keys(ide.toolArgs ?? {}).length === 0
+    Object.keys(ide.toolArgs ?? {}).length === 0 &&
+    !ideStandsOutside(projectDir, resolvedPlanApprovalSessionId(ide))
   ) {
     let mediationFailure: string | null = null;
     try {
@@ -2209,21 +3914,58 @@ if (fwd.hook === "__audit_and_sensors__") {
   return 0;
 }
 
+// The core guards judge the workflow of the session named in their payload; the
+// routes above build their input from the tool call alone. Legacy events carry no
+// session id, so send the host-derived identity SessionStart bound instead.
+if (
+  fwd.hook === "aidlc-plan-approval-guard.ts" ||
+  fwd.hook === "aidlc-review-freeze.ts" ||
+  fwd.hook === "aidlc-state-transition-guard.ts"
+) {
+  fwd.input.session_id = resolvedPlanApprovalSessionId(ide);
+}
+// A prompt that starts its chat's session runs session-start first, as
+// SessionStart would have: the core hook binds the session, records its process
+// ancestry, and returns the `AIDLC Runtime Session:` line or the workflow
+// context, which go ahead of the prompt hook's own text. A session this adapter
+// started before resumes, and so does one a SessionStart started before this
+// record existed: it left a binding, or on older releases only an intent stamp,
+// which the core hook follows only on resume.
+const sessionStartResult = promptSessionStart
+  ? runCore("aidlc-session-start.ts", {
+      hook_event_name: "SessionStart",
+      source:
+        sessionStarted(promptSessionStart) ||
+        readSessionBinding(projectDir, promptSessionStart) ||
+        readSessionIntentUuid(projectDir, promptSessionStart)
+          ? "resume"
+          : "startup",
+      session_id: promptSessionStart,
+    })
+  : null;
+if (sessionStartResult?.code === 0) markSessionStarted(promptSessionStart);
 const result = runCore(fwd.hook, fwd.input);
+if (target === "session-start" && result.code === 0) {
+  markSessionStarted(String(fwd.input.session_id ?? ""));
+}
 
 if (target === "session-start" || target === "record-human-turn") {
   // Unwrap {"additionalContext": ...} → plain text on stdout (Kiro's context
   // channels). Anything unparseable passes through untouched.
-  try {
-    const parsed = JSON.parse(result.stdout) as { additionalContext?: string };
-    if (parsed.additionalContext) {
-      process.stdout.write(sanitizeHarnessPlainText(parsed.additionalContext));
+  const contextText = (stdout: string): string => {
+    try {
+      const parsed = JSON.parse(stdout) as { additionalContext?: string };
+      return parsed.additionalContext
+        ? sanitizeHarnessPlainText(parsed.additionalContext)
+        : "";
+    } catch {
+      return stdout ? sanitizeHarnessPlainText(stdout) : "";
     }
-  } catch {
-    if (result.stdout) {
-      process.stdout.write(sanitizeHarnessPlainText(result.stdout));
-    }
-  }
+  };
+  const texts = [sessionStartResult?.stdout ?? "", result.stdout]
+    .map(contextText)
+    .filter((text) => text !== "");
+  process.stdout.write(texts.join("\n"));
   return 0;
 }
 
@@ -2235,13 +3977,24 @@ if (result.code === 2 && result.stderr) process.stderr.write(result.stderr);
 return result.code;
 }
 
-// The broken-channel ceiling for the 1.x stdin read. 2s in production; the
-// AIDLC_IDE_STDIN_TIMEOUT_MS seam lets the latency tests raise it far above any
-// plausible CI scheduling delay, so "did this path probe stdin at all?" becomes
-// a deterministic assertion instead of a tight millisecond budget.
+// What the agent hears when the chat's last message never reached the hook. It
+// names no engine part (the agent repeats these words to the person), and it is
+// true whoever sent that message: with no payload, nobody knows whether it was
+// the person's or one Kiro made.
+const NO_MESSAGE_AGENT_LINE =
+  "Tell the person in one line: The last message in this chat did not reach AI-DLC's record, so if it answered one of its questions, you will be asked that question again.";
+
+// The safety limit on the 1.x stdin read. Kiro writes the payload and closes
+// stdin, so the read ends when Kiro has finished sending, however late (a
+// write landing 3.5 s after the hook started was measured on a busy machine);
+// the limit ends only a channel that never closes. 60 s is Kiro's own default
+// budget for a command hook (kiro.dev/docs/hooks), well under the 1800 s the
+// registrations set, so the hook gives up on its own terms and records that.
+// The AIDLC_IDE_STDIN_TIMEOUT_MS seam lets tests shorten it (a never-closing
+// stdin) or stretch it (proving a path never probed stdin at all).
 function stdinTimeoutMs(): number {
   const override = Number(process.env.AIDLC_IDE_STDIN_TIMEOUT_MS ?? "");
-  return Number.isFinite(override) && override > 0 ? override : 2000;
+  return Number.isFinite(override) && override > 0 ? override : 60_000;
 }
 
 async function readStdinWithTimeout(timeoutMs: number): Promise<string> {
@@ -2263,10 +4016,10 @@ if (import.meta.main) {
   // Acquire input only for targets that need tool payload, session identity, or
   // the human response text. A non-empty
   // USER_PROMPT identifies the 0.12 channel and is consumed immediately: that
-  // IDE leaves stdin open forever, so probing stdin first imposed a mandatory
-  // 2s delay on every payload hook. IDE 1.x sends USER_PROMPT empty and writes
-  // + closes stdin; retain the timeout only as a defensive broken-channel
-  // ceiling. Every other target skips both channels (zero latency).
+  // IDE leaves stdin open forever, so probing stdin first would stall every
+  // payload hook. IDE 1.x sends USER_PROMPT empty and writes + closes stdin;
+  // the read waits for that close, bounded only by the safety limit above.
+  // Every other target skips both channels (zero latency).
   let input = "";
   if (INPUT_TARGETS.has(target)) {
     const legacyPayload = process.env.USER_PROMPT ?? "";

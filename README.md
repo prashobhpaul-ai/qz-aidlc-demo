@@ -1,95 +1,102 @@
-# QualiZeal AI-DLC + harness demo workspace (Kiro)
+# QualiZeal AI-DLC demo
 
-One workspace, one demo, two stories: the AI-driven development lifecycle (AI-DLC) as the method, and the QualiZeal **harness** as the layer that makes agents safe, cheap and traceable in a real team. A work item goes in; a working QualiZeal-branded app, its test suite, its end-to-end scripts and the evidence for every step come out.
+This repository runs one Jira story from **To Do** to a **merged GitHub pull request** with AWS AI-DLC (AI-Driven Development Life Cycle) doing the method and the QualiZeal harness doing the governance around it. It does this in Kiro, with custom agents, hooks and plugins, and it ships with a small app (the QZ Assistant) and three stories to show it on.
 
-- **`harness/`** — the deck "Agent Harness, the QualiZeal way" in code: readiness check, deterministic router with model routing by complexity, tool tiers, knowledge adapter, separation of duties, one trace id. See `harness/README.md`.
-- **`observability/<run>/`** — every handoff, trace, gate decision and the credit ledger. **`results/<run>/`** — every deliverable.
-- **`apps/qz-assistant/`** — the demo scenario: a company assistant that answers from local knowledge and talks back with browser speech, with 21 unit/API tests and a 9-test Playwright suite that passes in a real browser.
-- **`work-items/`** — WI-201 (the full build, replayed by `demo/reference-run.js` with zero credits), WI-202 (a small live increment, ~8 credits), WI-999 (a ticket the readiness check sends back).
+What a viewer sees, in order:
 
-Start with `DEMO-RUNBOOK.md`.
+1. A vague story (AID-6) is refused at intake. The questions go back to Jira, no agent starts and no tokens are spent.
+2. A ready story (AID-5) is sized by a script. The script picks the agent and model for each stage, and the story moves to In Progress in Jira.
+3. The analyst agent asks clarifying questions one at a time, as multiple choice, and never assumes. The person approves the plan at Gate 1.
+4. The build, checks, tests and review run stage by stage. Scripts do every stage that does not need a model.
+5. The harness opens the pull request with a description the reviewer agent wrote. At Gate 2 the person approves in Kiro, and the agent's review note appears as a comment on the pull request.
+6. A person merges on GitHub. The harness tags the release, moves Jira to Done and posts a token report on the pull request: per stage, per phase, total, and against a no-harness baseline.
+7. An agent that tries to push to main is refused by the guard before the command runs, and the refusal is in the audit log.
 
----
+## What is in here
 
-## The AI-DLC layer
-
-It is built in two layers, and the split is the point:
-
-| Layer | What it is | Where |
+| Folder | What it is | Who owns it |
 |---|---|---|
-| **AWS AI-DLC 2.10.0** | The open-source AI-DLC workflow from awslabs (MIT-0): conductor, 14 agents, 33 stages, approval gates, audit, sensors. Used as published, not modified. | `.kiro/` base, `AGENTS.md` |
-| **QualiZeal layer** | Three plugins installed through AI-DLC's own plugin seams. Each one can be removed and the workspace goes back to stock, byte for byte. | `aidlc/plugins/qz-*` |
+| `.kiro/aidlc-common/`, `.kiro/agents/aidlc-*`, `.kiro/hooks/aidlc-*`, `aidlc/`, `AGENTS.md` | AWS AI-DLC 2.11.1 as published (MIT-0): 33 stage files, 14 personas, AWS hooks | AWS, unchanged, checked by hash |
+| `harness/` | The QualiZeal stage engine (`node harness/run.js`), the hook scripts and the libraries behind them | QualiZeal |
+| `.kiro/agents/qz-*` | 7 custom agents: a conductor and six stage agents, each pinned to a model | QualiZeal |
+| `.kiro/hooks/qz-*` | 4 Kiro hooks: guard, human turn, session start, agent log | QualiZeal |
+| `plugins/` | 5 plugins that say what each part contributes and when it fires | QualiZeal |
+| `governance/` | Policy, model routing and prices, Definition of Ready, integrity manifest | QualiZeal |
+| `knowledge/` | Product context, conventions, test standards, PR guidelines, code map: the context the briefs pack | QualiZeal |
+| `apps/qz-assistant/` | The sample app (chat assistant with voice), its unit, API and Playwright tests | Sample |
+| `work-items/` | AID-4 (done), AID-5 (ready), AID-6 (not ready) | Sample |
+| `demo/` | Prep, reset, hook mode and prepared fallbacks for the recording | Demo only |
+| `docs/` | How it works, model selection and tokens, governance and safety, the run sheet | |
 
-`LAYERS.md` lists exactly which files each layer owns.
+Run-time records go to `observability/` (git-ignored). A run's deliverables go to `results/<run>/`, and the harness commits them with the change, so they travel with the pull request.
 
-```mermaid
-flowchart LR
-  REQ[Requirement<br/>local file] --> AIDLC[AWS AI-DLC conductor<br/>stages + approval gates]
-  AIDLC --> CODE[Code in apps/defect-intake]
-  subgraph QZ[QualiZeal layer]
-    G[qz-platform<br/>guard, signed audit, contracts,<br/>compliance gate]
-    T[qz-test-automation<br/>story to test cases to suites to scripts]
-    D[qz-demo<br/>product knowledge, team rules,<br/>QualiZeal brand]
-  end
-  G -. every tool call .-> AIDLC
-  T -. build-and-test .-> AIDLC
-  D -. code-generation .-> AIDLC
-  CODE --> GATE[Compliance gate] --> HANDOFF[Handoff note + human approval]
+## One-time setup (about 10 minutes)
+
+You need **Kiro**, **Node.js 20 or newer** and **Git** installed. Bun is optional (AWS AI-DLC's own tools use it). The browser tests use Microsoft Edge, which Windows already has. Apart from creating one token, you never open a terminal, Source Control or GitHub settings: typing `PREP DEMO` in Kiro chat sets up git, creates the GitHub repository and publishes it.
+
+**1. Create one GitHub token**, signed in as the account that will own the repository (`prashobh-ai`):
+github.com → profile picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+- Resource owner: `prashobh-ai`
+- Repository access: **All repositories** (the repository does not exist yet; the harness creates it)
+- Permissions → Repository permissions: **Administration** Read and write, **Contents** Read and write, **Pull requests** Read and write
+- Generate, then copy the token.
+
+**2. Unzip this package** into a new folder and open it in Kiro (File → Open Folder).
+
+**3. Create `.env.github`** in the folder root (Kiro Explorer → New File):
+```
+QZ_GITHUB_TOKEN=<the token from step 1>
+QZ_GITHUB_REPO=prashobh-ai/qz-aidlc-demo
 ```
 
-## The QualiZeal plugins
+**4. Optional: real Jira.** Create `.env.jira` from `.env.jira.example` with your site, email and API token (id.atlassian.com → Security → API tokens). The AID board needs the statuses To Do, In Progress, In Review and Done. Without this file, or with the example placeholders left in it, the harness uses its own local board and everything else works the same.
 
-| Plugin | Adds |
+Both files are git-ignored. The guard refuses any agent that tries to read them.
+
+**5. Type `PREP DEMO` in Kiro chat.** The first time, it:
+- makes the folder a git repository on `main`, signs people's commits with your name, and commits everything once (secrets, run records and `node_modules` are left out);
+- creates the private repository `prashobh-ai/qz-aidlc-demo` on GitHub and publishes `main` (a normal push, never forced);
+- writes the stories' text into Jira, removes comments left by earlier takes, and sets AID-4 to Done and AID-5 and AID-6 to To Do;
+- switches to demo hook mode, checks framework integrity and runs the preflight.
+
+Every line should end `ok` and the last line should say `Ready.` If it says hook mode changed, restart Kiro. If the token is missing a permission, the message names the permission to add.
+
+**6. Check the model names.** In Kiro chat: `Run node harness/run.js models and show me the table.` The model IDs in `governance/model-routing.json` must match the names in Kiro's model picker. If one differs: `Run node harness/run.js models set small <id> and then models apply.` (the same for `medium` and `large`).
+
+## Before every take
+
+1. Kiro chat: `RESET DEMO` (only after a take), then `PREP DEMO`. Wait for `Ready.`
+2. Start a new chat and choose the **qz-conductor** agent.
+3. Browser: tab 1 the Jira board (if you use real Jira), tab 2 `https://github.com/prashobh-ai/qz-aidlc-demo/pulls`.
+
+During the take, the only thing you do outside Kiro is **merge the pull request on GitHub**. The scene-by-scene lines are in [docs/DEMO-RUN-SHEET.md](docs/DEMO-RUN-SHEET.md).
+
+## What you type in Kiro chat
+
+With qz-conductor chosen, short lines are enough: `start AID-6`, `start AID-5`, `next`, `status`, `tokens`, `timeline`, `tour`. The conductor runs the harness, shows the output, and hands each stage to the agent the harness names.
+
+Only a person can type these, and the harness takes them only from your own message:
+
+| You type | What happens |
 |---|---|
-| `qz-platform` | A policy-driven guard on every agent tool call (blocks pushes, destructive commands, credential reads, production hosts, MCP changes, framework tampering); a hash-chained, signable audit log; JSON-schema contracts for handoffs; a compliance gate stage that proves the rules held, by code, before handoff; CI component. |
-| `qz-test-automation` | Deterministic test engineering: story intake with multiple-choice clarifying questions, model-based test design (boundaries, decision tables, all-pairs, state transitions), step enrichment bound to the existing suite, quality scoring, duplicates, coverage, synthetic data, suites, Playwright skeletons, run insights. Commands run without a model. |
-| `qz-demo` | The team plugin for this demo: Defect Intake product knowledge and requirements (local files, no Jira), team coding rules, the QualiZeal brand skill (logo, colours, web starter), the test-automation profile and a handoff stage. |
+| `a`, `b`, `c`, `d` or your own words | Answers the open clarifying question |
+| a question ending in `?` | The agent explains, then shows the same question again |
+| `APPROVE G1` / `REJECT G1 <what to change>` | Passes or sends back the plan |
+| `APPROVE G2` / `REJECT G2 <what to change>` | Approves the pull request in Kiro, or sends it back |
+| `PREP DEMO` / `RESET DEMO` | Prepares or resets the demo |
 
-Everything is local. There are no MCP servers, and no Jira, Confluence or GitHub API calls. Requirements live in `.kiro/knowledge/qz-demo-shared/requirements/`.
+## Honest limitations
 
-## The apps
+- **Token counts are estimates.** Kiro does not give token counts to scripts. The harness measures every text it hands an agent or sees an agent produce and divides by 3.8 characters per token. The billed figure is Kiro credits: read them off the chat and record them with `credits <stage> <n>`. The "cost index" compares routes using list prices; it is not a bill. See [docs/MODEL-SELECTION-AND-TOKENS.md](docs/MODEL-SELECTION-AND-TOKENS.md).
+- **Prepared fallbacks.** If a live agent overruns on a call, `node demo/fallback.js <stage>` applies a prepared output for AID-5. It is recorded as a fallback and its tokens are shown as projected, never as model work. The prepared outputs assume you answer (a) to each question.
+- **One story at a time**, on one machine. The harness is a demo-grade engine. It is not a multi-user service.
+- **Kiro hook behaviour** is that of Kiro 1.x (hooks in `.kiro/hooks/*.json`, payload on stdin, exit 2 refuses a tool call). If a Kiro update changes that, the guard fails closed: it refuses writes, commands and hand-offs it cannot read.
+- **One GitHub account.** The harness opens the pull request with `prashobh-ai`, and you merge with the same account. In Kiro the two parties are distinct: agents commit as `qualizeal-harness`, and you pass the gates by name. On GitHub, though, there is no second reviewer: GitHub does not let an account approve its own pull request, so the approval is Gate 2 in Kiro. The release records this. In production, give the harness its own bot account and set `QZ_GITHUB_SINGLE_ACCOUNT=false`; the release then refuses a merge by the account that opened the pull request.
+- **Retakes after a merge.** `RESET DEMO` adds one commit on main that puts the files back to where the run started, and publishes it. The merge and its undo both stay in the history. Release tags are kept, so the next release is v1.2.0.
 
-`apps/qz-assistant/` is the harness demo (above). `apps/defect-intake/` is a small defect logging and triage web app in QualiZeal branding: Node.js 22, no dependencies, JSON-file storage. It is the target of the demo requirement **QZD-102** (flag defects that breach their response SLA).
+## Further reading
 
-```
-cd apps/defect-intake
-npm test
-npm start        # http://localhost:3000
-```
-
-## Quick start
-
-Needs: Kiro IDE (signed in), [Bun](https://bun.sh) on the PATH, Node.js 22.
-
-1. Open this folder in Kiro IDE.
-2. In the terminal:
-   ```
-   bun .kiro/tools/aidlc.ts doctor              # 0 problems expected
-   bun .kiro/tools/qz-platform-compliance.ts    # COMPLIANT 6/6
-   bun .kiro/tools/qz-ta.ts doctor              # ready
-   ```
-3. In Kiro chat: `/aidlc --doctor`, then follow `DEMO-RUNBOOK.md`.
-
-## Folders
-
-```
-harness/                     the QualiZeal harness: pipeline, router, models, agent templates, scripts
-observability/, results/     one folder per run: evidence, and deliverables (generated; replay with demo/reference-run.js)
-work-items/                  WI-201, WI-202, WI-999
-knowledge/                   records agents can find but not rewrite; proposals; generated index
-apps/qz-assistant/           the assistant with voice, tests and Playwright suite
-apps/defect-intake/          the earlier AI-DLC-only demo app (QZD-102)
-.kiro/, aidlc/, AGENTS.md    the installed workspace (AWS AI-DLC runtime + QualiZeal plugins)
-aidlc/plugins/qz-*           plugin sources, each with its own tests (bun test)
-examples/                    reference artifacts for WI-201 and QZD-102 (labelled)
-demo/                        reference-run.js, qzd102.js
-package/                     runtimes and setup scripts to install the same layers into another project
-```
-
-## Honest limits
-
-- **Model choice matters.** AWS recommends running the AI-DLC conductor on Kiro IDE with Claude Opus. Kiro's free tier offers only some models; weaker models may skip the reviewer pass or rush a gate. Use the fallback outputs in `examples/` if that happens on the day.
-- **Credits.** The harness's deterministic path and model routing keep a run to single or low double digits (estimates in `observability/<run>/credits.json`; record the real figure from the Kiro status bar). The full `/aidlc` conductor is still available for enterprise scope and costs more.
-- **Guard and audit run in the IDE.** They govern what agents do; a person with shell access can still change files. The signed audit head and the CI compliance job are what make tampering visible.
-- **Local only.** Connectors (Jira, Confluence, GitLab) are deliberately off for this demo. In a client setup they are added behind the same commands.
-- **Demo app.** No authentication, single-user JSON storage, no deployment target.
+- [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): the stage engine, the agents and when each is triggered, the hooks and plugins, clarifying questions, gates, Jira and GitHub
+- [docs/MODEL-SELECTION-AND-TOKENS.md](docs/MODEL-SELECTION-AND-TOKENS.md): how the router picks a model, what is measured, the report and its levers
+- [docs/GOVERNANCE-AND-SAFETY.md](docs/GOVERNANCE-AND-SAFETY.md): tiers, the guard, separation of duties, audit chain, compliance, integrity
+- [docs/DEMO-RUN-SHEET.md](docs/DEMO-RUN-SHEET.md): the recording, scene by scene

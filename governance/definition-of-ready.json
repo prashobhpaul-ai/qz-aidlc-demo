@@ -1,0 +1,11 @@
+{
+  "$comment": "The readiness sensor the intake stage runs on every story before an agent sees it. A story that fails any check goes back to Jira with the questions below and stays in To Do. No model runs, no tokens are spent.",
+  "checks": [
+    { "id": "DOR-STORY", "name": "user story", "question": "Who is this for and what do they get? Please add the line: As a <role>, I want <capability>, so that <benefit>." },
+    { "id": "DOR-AC", "name": "acceptance criteria", "min": 2, "question": "What must be true for this to be done? Please add at least two acceptance criteria." },
+    { "id": "DOR-TESTABLE", "name": "testable criteria", "question": "How would we test each criterion? Please write each one as Given / When / Then." },
+    { "id": "DOR-VAGUE", "name": "no vague words", "words": ["better", "faster", "improve", "nicer", "easy", "user-friendly", "properly", "etc", "as needed", "intuitive", "seamless", "optimise", "optimize"], "question": "Some words cannot be tested (for example \"better\"). What exactly should change, and by how much?" },
+    { "id": "DOR-SCOPE", "name": "scope", "question": "What is in scope and what is out of scope?" },
+    { "id": "DOR-OWNER", "name": "open questions have owners", "question": "Each open question needs an owner who can answer it. Who owns these?" }
+  ]
+}

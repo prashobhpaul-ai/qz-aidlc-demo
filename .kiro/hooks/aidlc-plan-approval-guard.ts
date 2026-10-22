@@ -16,10 +16,26 @@
 // This is one of the framework's flow-altering hooks. Its contract is the
 // harness-native PreToolUse block: print a reason to stderr and exit 2 to
 // refuse the tool call, exit 0 to allow. The refusal is scoped tightly to
-// code-generation: developer-agent dispatch and workspace mutation are both
-// blocked until the same approval evidence is current. Writes inside the
-// selected code-generation record dir remain available to create the plan,
-// instructions, questions, and diary that make approval possible.
+// code-generation, and to the three doors to the person's code: the
+// developer-agent dispatch, a file-tool or shell write to a path inside the
+// project outside AI-DLC's own folders, and a shell command whose writes cannot
+// be seen. All three wait until the same approval evidence is current.
+// AI-DLC's own bookkeeping never meets this guard: a write whose every target is
+// a stage's record output under aidlc/spaces (not the engine's own files there)
+// passes, and so does a direct, unwrapped invocation of the installed engine,
+// whose verbs the engine judges itself. Where no tool of the engine's owns the
+// call, a condition stays here (engineCommandAdmitted): a recorded switch that
+// turns a check off, four config settings that can take a check away, and a
+// release fetched or applied, pass once a person has asked; a Code Generation
+// completion (a report that opens or passes the gate, a Unit's completion
+// receipt) waits while the plan does (the person's answer at the held gate and
+// the recovery remedy they picked excepted); a jump waits for the person's
+// move: the restart they picked at the recovery question, or one they asked
+// for, unless the engine's last step was superseded or is its Code Generation
+// recovery question. While the person is editing the plan
+// files themselves, those files are theirs (personIsEditingPlanFile). Three
+// kinds of files pass too: the composer's grid proposal, a person's answer text
+// and a person's request file, which the engine reads and nothing else.
 //
 // How the hook decides: the active directive is the approval authority. A
 // directive with `unit` selects construction/<unit>/code-generation; a
@@ -32,86 +48,103 @@
 // those exact bytes. Missing, conflicting, unknown, stale, and
 // post-approval-modified evidence blocks instead of guessing.
 //
-// Fail-open outside code-generation: a missing or unreadable state file, an
-// active directive/current stage other than code-generation, malformed stdin,
-// an unknown/read-only tool, a non-developer subagent target, or any throw
-// allows the call. Once a code-generation generation path is identified,
-// missing or ambiguous target evidence blocks. The deterministic
-// off-switch AIDLC_DISABLE_PLAN_APPROVAL_GUARD=1 disables enforcement (the
-// documented escape hatch for false-positive storms, mirroring the
-// reviewer-scope guard's off-switch) but is no longer silent: while a workflow
-// exists it appends one GUARD_DISABLED audit row per streak of disabled calls.
-// Every genuine block emits a PLAN_APPROVAL_BLOCKED audit event so the run's
-// record shows when the ordering bit; audit failures never change the decision.
+// Fail-open outside code-generation: a missing state file, no code-generation
+// stage (active directive or Current Stage) and no explicit plan dispatch,
+// malformed stdin, a read-only tool, or a non-developer subagent target allows
+// the call. Once a code-generation generation path is identified, missing or
+// ambiguous target evidence blocks, and so does any throw while the authority is
+// evaluated (an unreadable state file included). The deterministic off-switch
+// AIDLC_DISABLE_PLAN_APPROVAL_GUARD=1 disables enforcement (the documented
+// escape hatch for false-positive storms, mirroring the reviewer-scope guard's
+// off-switch) but is not silent: while a workflow exists it appends one
+// GUARD_DISABLED audit row per streak of disabled calls. Every genuine block
+// emits a PLAN_APPROVAL_BLOCKED audit event so the run's record shows when the
+// ordering bit; audit failures never change the decision.
 
 import {
   existsSync,
   lstatSync,
-  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
-  writeFileSync,
+  statSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { appendAuditEntryUnlocked } from "../tools/aidlc-audit.ts";
+import { CONFIG_SECTIONS } from "../tools/aidlc-command.ts";
+import { commandPath, readActiveExecutable } from "../tools/aidlc-install-paths.ts";
 import {
   guardOperationMatchesRemedy,
-  isGuardRecoveryEngineInvocation,
   parseGuardRestartContinuationCommand,
   sameGuardOperation,
 } from "../tools/aidlc-guard-operation.ts";
 import {
+  hookOutsideGate,
+  enterHookWorkflow,
   acquireAuditLock,
   type ActiveDirectiveMarker,
   assertNoSymlinkInChainOrThrow,
   auditBlockField,
   auditFilePath,
-  authorityFor,
   type ClaudeCodeHookInput,
-  decideGuard,
+  composerProposalPath,
   docsRoot,
+  ENGINE_TEXT_DIRS,
+  REQUEST_TEXT_DIR,
   errorMessage,
   getField,
   GUARD_RECOVERY_ASK_TYPE,
-  type GuardRefusal,
-  guardRefusalOutput,
-  guardStoodAsideLine,
-  harnessDir,
-  fenceSwitchSentence,
-  memoryStrictHoldsGuardPolicy,
-  PLAN_SOURCE_DRIFT_ATTEMPT,
-  planSourceDriftRefusal,
-  recordGuardStoodAside,
-  resolveGuardPolicy,
-  hooksHealthDir,
-  isClaudeCodeHookInput,
-  isoTimestamp,
+  guardRecoveryAnswerAdmits,
   loadScopeMapping,
   loadStageGraph,
+  nextLineFlags,
   parseCheckboxes,
   parseStateStageSuffixes,
+  PLAN_APPROVAL_ASK_TYPE,
+  guardStandAsideSpeaks,
+  guardStoodAsideLine,
+  harnessDir,
+  normalizeDriveLetter,
+  recordGuardStoodAside,
+  hooksHealthDir,
+  writeHookStatusFile,
+  isClaudeCodeHookInput,
+  isoTimestamp,
+  personAskedSinceGate,
+  personSpokeSinceGate,
   readActiveDirectiveMarker,
+  readIssuedDirectiveMarker,
+  spacesRoot,
+  activeDirectiveOutOfDateReason,
   recordHookDrop,
   releaseAuditLock,
   resolveBoltDag,
   resolveProjectFlag,
   resolveProjectDirFromHook,
-  resolveWorkflowSelection,
+  selectedRecordIsFinished,
   stateFilePath,
+  worktreesDir,
   writeGuardStoodAside,
 } from "../tools/aidlc-lib.ts";
+import type { planApprovalAskState } from "../tools/aidlc-plan-approval-ask.ts";
+import { aidlcToolInvocation, quoteCommandArgument } from "../tools/aidlc-runtime-paths.ts";
+import { RECORDABLE_PROJECT_BYPASSES } from "../tools/aidlc-settings.ts";
 import {
+  AS_ITS_OWN_COMMAND,
   beginCodeGeneration,
   beginCodeGenerationBatch,
   codeGenerationExecutionAllowed,
+  type CodeGenerationIssuance,
+  codeGenerationIssuance,
   codeGenerationPlanApprovalFence,
   codeGenerationRecordDir,
+  codeGenerationRulesArrivingReason,
   type CodeGenerationTarget,
   evaluateCodeGenerationApproval,
-  PlanApprovalSourceDriftError,
   planReviewAppendix,
   promptTestingContractMarkers,
+  setAsideBuildUnderOff,
+  WORKER_BRIEF_SECTIONS,
 } from "../tools/aidlc-testing-posture.ts";
 import { refuseRuntimeIntegrityViolation } from "./runtime-integrity.ts";
 
@@ -122,10 +155,19 @@ export {
 
 const HOOK_NAME = "plan-approval-guard";
 
-// The one stage this hook guards and the one dispatch target it inspects.
 const GUARDED_STAGE = "code-generation";
 const GUARDED_AGENT = "aidlc-developer-agent";
 const STAGE_TARGET = "stage-level";
+// Shells and evaluators that run text the lexer does not read: what such a
+// command writes is not visible, so it keeps the build's verdict.
+const SHELL_INTERPRETERS = new Set([
+  ".", "bash", "busybox", "cmd", "dash", "eval", "exec", "fish", "ksh", "powershell", "pwsh", "sh", "source", "zsh",
+]);
+// Language runtimes given a program on the command line (`bun -e`, `python -c`)
+// are evaluators of text the lexer does not read either; a script file or a
+// heredoc is a program the person can see.
+const INLINE_CODE_RUNTIMES = new Set(["bun", "deno", "node", "perl", "php", "python", "python2", "python3", "ruby"]);
+const INLINE_CODE_FLAGS = new Set(["-c", "-e", "-E", "-p", "-r", "--eval", "--print", "eval"]);
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const SAFE_READ_TOOLS = new Set([
   "Read",
@@ -194,17 +236,43 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   "show",
   "status",
 ]);
+// PowerShell cmdlets that read and never write, whatever their parameters.
+// Out-File, Set-Content, Add-Content and Tee-Object write files and are not
+// here. They count only where the command is PowerShell (see ShellDialect).
+const READ_ONLY_POWERSHELL_CMDLETS = new Set([
+  "convertfrom-json",
+  "format-custom",
+  "format-hex",
+  "format-list",
+  "format-table",
+  "format-wide",
+  "get-childitem",
+  "get-content",
+  "get-item",
+  "measure-object",
+  "out-string",
+  "resolve-path",
+  "select-object",
+  "select-string",
+  "test-path",
+  "write-output",
+]);
+const POWERSHELL_SET_LOCATION = new Set(["chdir", "set-location", "sl"]);
 
 // The subagent-dispatch tool names across harness payload shapes. Claude Code
 // delivers Task; the adapters translate their native dispatch tools (Kiro's
 // subagent stages, opencode's task, Codex's spawn_agent) into this shape.
 const DISPATCH_TOOLS = new Set(["Task", "Agent"]);
+// A gate transition moves the state past the issued directive; `next`
+// re-issues it. Both fence decisions name that remedy.
+// The engine's Plan Approval question is the active directive.
+const PLAN_APPROVAL_ASK_OPEN = "the engine is asking the person to approve the plan";
+const NO_CURRENT_DIRECTIVE =
+  "the current state has no matching v2 code-generation active directive";
+const ENGINE_QUESTION_OPEN =
+  "the engine is waiting for the person's answer to its recovery question";
 
-// --- The pure decision --------------------------------------------------------
-//
-// Everything below up to the main section is side-effect free and exported so
-// the decision table is unit-testable without a live session. The hook body
-// only wires stdin, the state file, and the exit code around it.
+// --- The decision -------------------------------------------------------------
 
 /** Per-unit evidence the main body gathers from disk. */
 export interface UnitEvidence {
@@ -231,12 +299,6 @@ export interface UnitEvidence {
    */
   reason?: string;
   /**
-   * Set when `reason` is the strict Guard Policy verdict on source that moved
-   * after the plan was approved. The refusal then carries a typed ask, because
-   * that situation is a question for the human, not a wall (see decideGuard).
-   */
-  sourceDrift?: true;
-  /**
    * The plan's terminal `## Review` appendix, when a review recorded under the
    * earlier protocol left one. The fingerprint deliberately excludes it, so it
    * was never approved as work and must not appear in a developer handoff.
@@ -250,7 +312,16 @@ export interface PlanApprovalVerdict {
   mentioned: string[];
   /** The handoff carried the plan's review appendix, bytes the approval excludes. */
   appendixInBrief?: boolean;
+  /** What is wrong with the handoff itself, when that (not the approval) refuses it. */
+  handoff?: HandoffDefect;
 }
+
+/**
+ * A developer handoff that names no target or several, names one this
+ * workflow does not build, carries the wrong contract line for an approved
+ * plan, or carries the marker lines without the brief they head.
+ */
+export type HandoffDefect = "targets" | "unknown-target" | "contract" | "brief";
 
 function approvalEvidenceIsCurrent(evidence: UnitEvidence | undefined): boolean {
   return (
@@ -328,7 +399,7 @@ export function evaluatePlanApprovalDispatch(
     ...markedStages.map((stage) => `stage:${stage}`),
   ];
   if (markedUnits.length + markedStages.length !== 1) {
-    return { block: true, mentioned };
+    return { block: true, mentioned, handoff: "targets" };
   }
   const target =
     markedUnits.length === 1
@@ -343,19 +414,31 @@ export function evaluatePlanApprovalDispatch(
   // appendix is refused whether the approval is otherwise current or not.
   const appendixInBrief =
     target !== undefined && promptCarriesReviewAppendix(promptText, target.reviewAppendix);
+  const approved = approvalEvidenceIsCurrent(target);
+  const contractMatches = contractMarkers.length === 1 && contractMarkers[0] === target?.contractHash;
+  // The marker lines head the brief; alone they hand the developer none of the
+  // plan or instructions the approval covers. The brief's own sections, as the
+  // brief command prints them, say the brief is there.
+  const briefCarried = promptCarriesBriefSections(promptText);
+  const handoff: HandoffDefect | undefined = target === undefined
+    ? "unknown-target"
+    : approved && !contractMatches ? "contract" : approved && !briefCarried ? "brief" : undefined;
   return {
-    block:
-      target === undefined ||
-      !approvalEvidenceIsCurrent(target) ||
-      contractMarkers.length !== 1 ||
-      contractMarkers[0] !== target.contractHash ||
-      appendixInBrief,
+    block: target === undefined || !approved || !contractMatches || appendixInBrief || !briefCarried,
     mentioned,
     ...(appendixInBrief ? { appendixInBrief: true } : {}),
+    ...(handoff ? { handoff } : {}),
   };
 }
 
-/** Whitespace-insensitive containment of a non-trivial appendix in the prompt. */
+/** One line of each of the brief's section families, whitespace-folded: the
+ *  plan and instructions headings in their fence-on or fence-off wording. */
+export function promptCarriesBriefSections(promptText: string): boolean {
+  const fold = (text: string): string => text.replace(/\s+/g, " ").trim();
+  const folded = fold(promptText);
+  return WORKER_BRIEF_SECTIONS.every((family) => family.some((heading) => folded.includes(fold(heading))));
+}
+
 function promptCarriesReviewAppendix(
   promptText: string,
   appendix: string | undefined,
@@ -369,6 +452,40 @@ function promptCarriesReviewAppendix(
   return fold(promptText).includes(content);
 }
 
+// Every command a refusal names is spelled the way this install runs it, so
+// the agent can run it as printed (the native `aidlc engine ...`, or the
+// source tree's `bun <harness-dir>/tools/...`), and `next` is always named
+// with how to run it so this guard reads it as that command.
+function nextOnItsOwn(): string {
+  return `\`${aidlcToolInvocation("orchestrate")} next\` ${AS_ITS_OWN_COMMAND}`;
+}
+
+/** The Code Generation targets the current step builds (null: the zero-Unit stage-level work). */
+export type BriefTargets = Array<string | null>;
+
+function issuanceTargets(issued: CodeGenerationIssuance): BriefTargets {
+  return issued.kind === "invoke-swarm" ? issued.units : [issued.unit?.trim() || null];
+}
+
+// The `brief` that hands the developer one target and its contract, for the
+// targets the current step builds, else for the one target the handoff names.
+// Never a placeholder: a refusal names only commands that run as printed.
+function briefCommand(mentioned: string[], targets: BriefTargets | null = null): string {
+  const tool = aidlcToolInvocation("testing-posture");
+  const named = targets && targets.length > 0
+    ? targets
+    : mentioned.length === 1
+      ? [mentioned[0] === `stage:${GUARDED_STAGE}` ? null : mentioned[0]]
+      : null;
+  if (named === null) {
+    return `\`${tool} brief\` for the target the current step names (\`--unit\` and its Unit, or ` +
+      "`--stage-level` for zero-Unit work)";
+  }
+  return named
+    .map((unit) => `\`${tool} brief ${unit === null ? "--stage-level" : `--unit ${quoteCommandArgument(unit)}`}\``)
+    .join(" or ");
+}
+
 export function appendixBlockReason(mentioned: string[]): string {
   const scope =
     mentioned[0] === `stage:${GUARDED_STAGE}`
@@ -378,16 +495,37 @@ export function appendixBlockReason(mentioned: string[]): string {
     `Code generation cannot start for ${scope} because the developer handoff carries the ` +
     "plan's terminal `## Review` appendix. That appendix is excluded from the approval " +
     "fingerprint, so nobody approved it as work. Hand the developer the plan BODY and the " +
-    "unit-test instructions only: run `aidlc-testing-posture.ts brief` for this target and " +
+    `unit-test instructions only: run ${briefCommand(mentioned)} and ` +
     "pass its output verbatim, then retry the handoff."
   );
+}
+
+// The last clause of a refusal that waits on the plan: what `next` does with
+// it. With plan approval on, next asks the person. With it off for this work,
+// next starts the build without asking anyone, so the clause says that and
+// tells the agent not to ask for an approval nobody wants. The agent repeats
+// these words to the person, so the clause names no engine part and no
+// switch: the command it follows is already named once, and "it" is enough.
+function nextAfterPlanClause(planApprovalOff: boolean, handsOver: boolean): string {
+  if (planApprovalOff) {
+    return "plan approval is off for this work, so it starts the build without asking anyone; " +
+      "do not ask the person to approve the plan.";
+  }
+  return handsOver
+    ? "the engine asks the person to approve the plan, and the `next` after their answer hands over the build."
+    : "the engine asks the person to approve it before any code is written.";
 }
 
 // The block reason handed back to the conductor through the harness's
 // PreToolUse error channel. Self-explaining and redirecting: it names the
 // missing evidence and the exact stage steps that produce it, so the
 // conductor self-corrects instead of retrying the same call.
-export function blockReason(mentioned: string[], detail: string | null = null): string {
+export function blockReason(
+  mentioned: string[],
+  detail: string | null = null,
+  targets: BriefTargets | null = null,
+  planApprovalOff = false,
+): string {
   const scope =
     mentioned.length === 1
       ? mentioned[0] === `stage:${GUARDED_STAGE}`
@@ -398,12 +536,33 @@ export function blockReason(mentioned: string[], detail: string | null = null): 
         : "one target, but the brief does not name it";
   return (
     `Code generation cannot start for ${scope} because its plan and test instructions are ` +
-    `not currently approved.${detail ? ` Reason: ${detail}.` : ""} Finish Steps 2-3 in code-generation: update ` +
-    `code-generation-plan.md and unit-test-instructions.md, refresh the Testing Contract and ` +
-    `approval fingerprint, present Plan Approval, end the turn, and wait for the human's ` +
-    `"Approve Plan" answer. Then retry the developer handoff with ` +
-    `"AIDLC-UNIT: <unit>" or "AIDLC-STAGE: code-generation", followed by ` +
-    `"AIDLC-TESTING-CONTRACT: <contract hash>".`
+    `not approved yet.${detail ? ` Reason: ${detail.replace(/\.+$/, "")}.` : ""} Finish code-generation-plan.md and ` +
+    `unit-test-instructions.md, then run ${nextOnItsOwn()}: ${nextAfterPlanClause(planApprovalOff, true)} Then hand the ` +
+    `developer the output of ${briefCommand(mentioned, targets)} first, as printed: it names the one ` +
+    "target and its Testing Contract."
+  );
+}
+
+// A developer handoff refused for what is wrong with the handoff itself, so
+// it never says the plan is unapproved when it is approved.
+export function handoffBlockReason(
+  mentioned: string[],
+  cause: HandoffDefect,
+  targets: BriefTargets | null = null,
+): string {
+  const what = cause === "targets"
+    ? mentioned.length > 1
+      ? `names several targets (${mentioned.join(", ")})`
+      : "names no target"
+    : cause === "unknown-target"
+      ? `names ${mentioned[0]}, which is not a Code Generation target of this workflow`
+      : cause === "brief"
+        ? "carries the marker lines without the brief they head"
+        : "has an AIDLC-TESTING-CONTRACT line that is missing, repeated, or not the approved plan's";
+  return (
+    `Code generation cannot start: the developer handoff ${what}. Hand the developer the output of ` +
+    `${briefCommand(mentioned, targets)} first, exactly as printed: it names the one target and its ` +
+    "Testing Contract. Do not write AIDLC-UNIT, AIDLC-STAGE, or AIDLC-TESTING-CONTRACT lines yourself."
   );
 }
 
@@ -423,31 +582,155 @@ export function receiptDetail(
   return null;
 }
 
+// The refused path or command can come from the workspace, so it stays out of
+// the refusal: the agent knows what it tried, and the way on is the same.
 export function mutationBlockReason(
-  target: string,
   unit: string | null,
   opaqueShell = false,
   detail: string | null = null,
+  planApprovalOff = false,
 ): string {
   const scope = unit === null ? "the zero-Unit stage-level implementation" : `unit ${unit}`;
   const action = opaqueShell
-    ? `run mutation-capable ${target}`
-    : `modify workspace path "${target}"`;
+    ? "run mutation-capable shell commands"
+    : "modify workspace paths";
   return (
     `Code generation cannot ${action} for ${scope} because ` +
     `the plan, unit-test instructions, and current Testing Contract do not have a current ` +
-    `matching approval.${detail ? ` Reason: ${detail}.` : ""} Writes inside the selected code-generation record directory remain ` +
-    `available for Steps 2-3. Record the human's explicit "Approve Plan" answer before beginning ` +
-    `Step 4 generation.`
+    `matching approval.${detail ? ` Reason: ${detail.replace(/\.+$/, "")}.` : ""} Writes inside the selected code-generation record directory remain ` +
+    `available for planning. When the plan is ready, run ${nextOnItsOwn()}: ${nextAfterPlanClause(planApprovalOff, false)}`
   );
 }
 
-function authorityBlockReason(reason: string): string {
+// What a person (and the conductor) needs while the engine's own question is
+// open: what still works and the one move that ends the wait. No authority
+// wording: nothing is stale, the engine is waiting for an answer.
+function engineQuestionOpenReason(): string {
+  return (
+    "Code changes wait while AI-DLC's recovery question is open. Answer it first: " +
+    `run ${nextOnItsOwn()} to show the question again, then carry out the choice the person makes. ` +
+    "Reading, `next`, and the commands that carry out the choice they picked still work, " +
+    "as do the record-folder edits a picked fix needs."
+  );
+}
+
+/**
+ * Where the person's approval stands for the target a stale or waiting
+ * directive was building: they approved these files; they approved an earlier
+ * version and a lowered fence lets the build go on with the changes; or plan
+ * approval is off for this work, so nobody was asked.
+ */
+interface PlanStanding {
+  scope: string;
+  stands: "approved" | "earlier" | "off";
+}
+
+// What ends an authority refusal, said the same way under every Guard Policy:
+// what is stale, where the person's approval stands when it does, and the fresh
+// `next` that issues the current step again. The agent never asks the person
+// again for a judgement they already gave.
+function authorityRemedy(
+  reason: string,
+  standing: PlanStanding | null,
+  asked: ReturnType<typeof planApprovalAskState> = null,
+  editingReply: string | null = null,
+): string {
+  if (reason === ENGINE_QUESTION_OPEN) return engineQuestionOpenReason();
+  if (reason === PLAN_APPROVAL_ASK_OPEN) {
+    // The question is still open, so only an approval of these exact files is
+    // the person's approval; any other answer they gave is carried out by `next`.
+    if (standing?.stands === "approved") {
+      return `The person has approved the plan for ${standing.scope}. Run ${nextOnItsOwn()}, ` +
+        "and follow the step it prints.";
+    }
+    if (asked === "answered") {
+      return `The person has answered the plan question. Run ${nextOnItsOwn()}, and follow the step ` +
+        "it prints: it carries out their choice. Do not show them the question again.";
+    }
+    // Once they reply while editing, the ask tool's step records it (editingReply).
+    if (asked === "editing") {
+      return editingReply
+        ? `The person is editing the plan files themselves and has replied since: ${editingReply}. Then run ` +
+          `${nextOnItsOwn()}, and follow the step it prints.`
+        : "The person is editing the plan files themselves: leave those files to them. When they say " +
+          `they are done, run ${nextOnItsOwn()}, and follow the step it prints.`;
+    }
+    // Some hosts show this refusal to the person as written, so it is only their
+    // sentence; the agent's steps for it are in the skill's refusal clause.
+    return "Nothing is built or changed while the plan waits for your approval.";
+  }
+  const stands = standing === null
+    ? ""
+    : standing.stands === "earlier"
+      ? `The person approved an earlier version of the plan for ${standing.scope}, and the Guard Policy ` +
+        "lets the build go on with the changes: do not ask them to approve it again yourself. "
+      : standing.stands === "off"
+        ? `Plan approval is off for the plan for ${standing.scope}, so it needs no approval: ` +
+          "do not ask the person to approve it. "
+        : `The plan for ${standing.scope} is already approved: do not ask the person to approve it again yourself. `;
+  return `${reason}. ${stands}Run ${nextOnItsOwn()}, and follow the step it prints.`;
+}
+
+function authorityBlockReason(
+  reason: string,
+  standing: PlanStanding | null = null,
+  asked: ReturnType<typeof planApprovalAskState> = null,
+  editingReply: string | null = null,
+): string {
+  if (reason === ENGINE_QUESTION_OPEN || reason === PLAN_APPROVAL_ASK_OPEN) {
+    return authorityRemedy(reason, standing, asked, editingReply);
+  }
   return (
     "Code generation cannot start because its Plan Approval authority is ambiguous or stale. " +
-    `${reason}. Run a fresh \`aidlc-orchestrate.ts next\` and use that exact directive; ` +
-    "no stage-level fallback is permitted."
+    authorityRemedy(reason, standing)
   );
+}
+
+// Where the person's approval stands for the target a stale or waiting
+// directive was building, judged the way `next` judges it when it issues that
+// directive again: receipt-backed approval of these exact files, or (with the
+// fence lowered) an earlier approval the build may go on from. Null when
+// neither holds, or when that cannot be told, so nothing is claimed.
+function planStanding(projectDir: string, marker: ActiveDirectiveMarker | null): PlanStanding | null {
+  if (marker?.version !== 2 || normalizeStageName(marker.stage) !== GUARDED_STAGE) return null;
+  const issued = codeGenerationIssuance(marker, true);
+  if (issued === null) return null;
+  const targets = issuanceTargets(issued);
+  const kinds = new Set<PlanStanding["stands"]>();
+  try {
+    for (const unit of targets) {
+      const approval = evaluateCodeGenerationApproval(projectDir, { unit }, issued);
+      // Plan approval off built this plan without asking: nobody approved it.
+      if (approval.skipped) {
+        kinds.add("off");
+        continue;
+      }
+      if (approval.ok) {
+        kinds.add("approved");
+        continue;
+      }
+      if (!codeGenerationExecutionAllowed(projectDir, { unit }, approval, issued)) return null;
+      kinds.add("earlier");
+    }
+  } catch {
+    return null;
+  }
+  // Mixed standings across a group are said as the least the person gave.
+  const stands = kinds.has("earlier") ? "earlier" : kinds.has("approved") ? "approved" : "off";
+  return {
+    scope: issued.kind === "invoke-swarm"
+      ? `Units ${targets.join(", ")}`
+      : targets[0] === null ? "the zero-Unit stage-level implementation" : `unit ${targets[0]}`,
+    stands,
+  };
+}
+
+// Why the step went out of date, when the write that did it was recorded (the
+// chat compacted, the state moved): said as the refusal's reason, ahead of the
+// way out. Empty when nothing was recorded.
+function outOfDateClause(marker: ActiveDirectiveMarker): string {
+  const why = activeDirectiveOutOfDateReason(marker);
+  return why === null ? "" : `: ${why}`;
 }
 
 // --- Evidence gathering ---------------------------------------------------------
@@ -491,9 +774,9 @@ function planAppendixFor(projectDir: string, unit: string | null): string | unde
   }
 }
 
-export function gatherUnitEvidence(projectDir: string, units: string[]): UnitEvidence[] {
+export function gatherUnitEvidence(projectDir: string, units: string[], issued?: CodeGenerationIssuance): UnitEvidence[] {
   return units.map((unit) => {
-    const approval = evaluateCodeGenerationApproval(projectDir, { unit });
+    const approval = evaluateCodeGenerationApproval(projectDir, { unit }, issued);
     const reviewAppendix = planAppendixFor(projectDir, unit);
     return {
       unit,
@@ -505,14 +788,13 @@ export function gatherUnitEvidence(projectDir: string, units: string[]): UnitEvi
       receiptValid: approval.receiptValid,
       contractHash: approval.contractHash,
       ...(approval.ok ? {} : { reason: approval.reason }),
-      ...(approval.sourceDrift ? { sourceDrift: true as const } : {}),
       ...(reviewAppendix === undefined ? {} : { reviewAppendix }),
     };
   });
 }
 
-export function gatherApprovalEvidence(projectDir: string, units: string[]): UnitEvidence[] {
-  const stageApproval = evaluateCodeGenerationApproval(projectDir, { unit: null });
+export function gatherApprovalEvidence(projectDir: string, units: string[], issued?: CodeGenerationIssuance): UnitEvidence[] {
+  const stageApproval = evaluateCodeGenerationApproval(projectDir, { unit: null }, issued);
   const reviewAppendix = planAppendixFor(projectDir, null);
   return [
     {
@@ -525,10 +807,9 @@ export function gatherApprovalEvidence(projectDir: string, units: string[]): Uni
       receiptValid: stageApproval.receiptValid,
       contractHash: stageApproval.contractHash,
       ...(stageApproval.ok ? {} : { reason: stageApproval.reason }),
-      ...(stageApproval.sourceDrift ? { sourceDrift: true as const } : {}),
       ...(reviewAppendix === undefined ? {} : { reviewAppendix }),
     },
-    ...gatherUnitEvidence(projectDir, units),
+    ...gatherUnitEvidence(projectDir, units, issued),
   ];
 }
 
@@ -572,92 +853,570 @@ function isTrustedRecordTarget(
   }
 }
 
+// A write the person asks for while the plan waits, beside the build: a file
+// in the project, outside AI-DLC's own folders and reached through no symlink,
+// that the waiting plans do not name. A named folder covers what is under it,
+// and a bare file name covers that name anywhere. When the plans name no path,
+// only a document (Markdown or plain text) is beside the build.
+const DOCUMENT_EXTENSIONS = new Set([".md", ".markdown", ".txt", ".rst", ".adoc"]);
+
+function isPlanWaitSideWrite(projectDir: string, target: string, planPaths: string[] | null): boolean {
+  try {
+    const projectLexical = resolve(projectDir);
+    const targetAbs = resolve(target);
+    if (targetAbs === projectLexical || !isWithinDir(targetAbs, projectLexical)) return false;
+    if (
+      isWithinDir(targetAbs, resolve(dirname(spacesRoot(projectDir)))) ||
+      isWithinDir(targetAbs, resolve(projectLexical, harnessDir()))
+    ) return false;
+    assertNoSymlinkInChainOrThrow(realpathSync(projectLexical), relative(projectLexical, targetAbs));
+  } catch {
+    return false;
+  }
+  if (planPaths === null || planPaths.length === 0) return DOCUMENT_EXTENSIONS.has(extname(target).toLowerCase());
+  const fold = (path: string): string => process.platform === "win32" ? path.toLowerCase() : path;
+  const rel = fold(relative(resolve(projectDir), resolve(target)).split(sep).join("/"));
+  return !planPaths.some((named) => {
+    const path = fold(named.replace(/\/+$/, ""));
+    return rel === path || rel.startsWith(`${path}/`) || (!path.includes("/") && rel.split("/").at(-1) === path);
+  });
+}
+
+// A write outside the project is never the plan's business: the path as
+// written lies outside the project, and so does the real path of its deepest
+// existing ancestor, so a link from outside into the project counts as inside
+// (a dangling link resolves to nothing and counts as inside too).
+function isOutsideProject(projectDir: string, target: string): boolean {
+  try {
+    const projectLexical = resolve(projectDir);
+    const projectReal = realpathSync(projectLexical);
+    const targetAbs = resolve(target);
+    if (isWithinDir(targetAbs, projectLexical) || isWithinDir(targetAbs, projectReal)) return false;
+    const suffix: string[] = [];
+    let cursor = targetAbs;
+    while (lstatSync(cursor, { throwIfNoEntry: false }) === undefined) {
+      const parent = dirname(cursor);
+      if (parent === cursor) return false;
+      suffix.unshift(basename(cursor));
+      cursor = parent;
+    }
+    const real = join(realpathSync(cursor), ...suffix);
+    return !isWithinDir(real, projectLexical) && !isWithinDir(real, projectReal);
+  } catch {
+    return false;
+  }
+}
+
+// The files and folders the waiting plans name, loaded only while the engine's
+// Plan Approval question is open, or one target's plan before it is asked.
+// Null when that module cannot be read.
+function planApprovalPlanNamedPaths(projectDir: string, unit?: string | null): string[] | null {
+  try {
+    const ask = require("../tools/aidlc-plan-approval-ask.ts") as typeof import("../tools/aidlc-plan-approval-ask.ts");
+    return unit === undefined ? ask.planApprovalPlanNamedPaths(projectDir) : ask.codeGenerationPlanNamedPaths(projectDir, unit);
+  } catch {
+    return null;
+  }
+}
+
+// While the engine's Plan Approval question is open and the person has replied,
+// a file-tool write of exactly one of the asked plans' own plan or test
+// instructions (planApprovalReplyEditableFiles), reached through no symlink and
+// not hard-linked to another file, carries out what they asked with their
+// answer. The approval they give then covers the plan as it stands.
+function isRepliedPlanFileTarget(projectDir: string, target: string, editable: string[]): boolean {
+  try {
+    const projectLexical = resolve(projectDir);
+    const targetAbs = resolve(target);
+    if (!editable.some((file) => normalizeDriveLetter(resolve(file)) === normalizeDriveLetter(targetAbs))) return false;
+    assertNoSymlinkInChainOrThrow(realpathSync(projectLexical), relative(projectLexical, targetAbs));
+    const existing = lstatSync(targetAbs, { throwIfNoEntry: false });
+    return existing === undefined || (existing.isFile() && existing.nlink === 1);
+  } catch {
+    return false;
+  }
+}
+
+// The listed Unit `prepare` bound a Bolt worktree to: `folder` is a folder
+// directly under `.aidlc/worktrees/`, reached through no symlink, whose own
+// delegated approval (written by `prepare`) lets that Unit build. The judgement
+// is the one the worker's own hook makes inside the worktree, so a lowered
+// fence counts here exactly as it counts there, and a plan changed since
+// approval refuses here as it does there. Null for any other folder, or one
+// bound to no listed Unit.
+function worktreeBoundUnit(projectDir: string, folder: string, units: readonly string[]): string | null {
+  try {
+    const projectLexical = resolve(projectDir);
+    const root = resolve(worktreesDir(projectDir));
+    const folderAbs = resolve(folder);
+    const inside = relative(root, folderAbs);
+    if (inside === "" || inside.startsWith("..") || isAbsolute(inside) || /[\\/]/.test(inside)) return null;
+    assertNoSymlinkInChainOrThrow(realpathSync(projectLexical), relative(projectLexical, folderAbs));
+    if (!lstatSync(folderAbs, { throwIfNoEntry: false })?.isDirectory()) return null;
+    return units.find((unit) => codeGenerationExecutionAllowed(folderAbs, { unit })) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// The one prepared Bolt worktree every target lies in, named as the listed
+// Unit the engine bound it to (worktreeBoundUnit). Null when a target lies
+// elsewhere, names the folder itself, or when two worktrees are named.
+function preparedBoltWorktreeUnit(projectDir: string, targets: string[], units: readonly string[]): string | null {
+  try {
+    const projectLexical = resolve(projectDir);
+    const projectReal = realpathSync(projectLexical);
+    const root = resolve(worktreesDir(projectDir));
+    let worktree: string | null = null;
+    for (const target of targets) {
+      const targetAbs = resolve(target);
+      const inside = relative(root, targetAbs);
+      if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) return null;
+      const folder = resolve(root, inside.split(/[\\/]/)[0]);
+      if (folder === targetAbs || (worktree !== null && worktree !== folder)) return null;
+      worktree = folder;
+      assertNoSymlinkInChainOrThrow(projectReal, relative(projectLexical, targetAbs));
+    }
+    return worktree === null ? null : worktreeBoundUnit(projectDir, worktree, units);
+  } catch {
+    return null;
+  }
+}
+
+// Every target is a file of a landing AI-DLC staged in the main checkout for
+// one of `units` that git could not merge or that was combined since (the
+// landing owns which: stagedLandingClashFiles), reached through no symlink and
+// linked to no other file. Loaded only here, off every other tool call's path.
+async function landingClashFilesOnly(projectDir: string, targets: string[], units: readonly string[]): Promise<boolean> {
+  if (units.length === 0) return false;
+  try {
+    const { stagedLandingClashFiles } = await import("../tools/aidlc-worktree.ts");
+    const files = new Set(stagedLandingClashFiles(projectDir, units));
+    if (files.size === 0) return false;
+    const projectLexical = resolve(projectDir);
+    const projectReal = realpathSync(projectLexical);
+    return targets.every((target) => {
+      const targetAbs = resolve(target);
+      const inside = relative(projectLexical, targetAbs);
+      if (!files.has(inside.split(sep).join("/"))) return false;
+      assertNoSymlinkInChainOrThrow(projectReal, inside);
+      const existing = lstatSync(targetAbs, { throwIfNoEntry: false });
+      return existing === undefined || (existing.isFile() && existing.nlink === 1);
+    });
+  } catch {
+    return false;
+  }
+}
+
+// The composer's grid proposal (composerProposalPath) is engine scratch that
+// only validate-grid reads: not source, not a plan file, and nothing reads an
+// approval from it. A composition requested while Code Generation is current
+// writes it before its own approval gate. Exactly that file, reached through no
+// symlink and not hard-linked to another file, is exempt.
+// A stage's own record output inside AI-DLC's records (`aidlc/spaces`): reached
+// through no symlink, not hard-linked to another file, and not the work's state,
+// audit trail, receipts or engine control files, which only the engine writes.
+function isStageRecordOutput(projectDir: string, target: string): boolean {
+  try {
+    const projectLexical = resolve(projectDir);
+    const targetAbs = resolve(target);
+    const inside = relative(resolve(spacesRoot(projectDir)), targetAbs);
+    if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) return false;
+    const segments = inside.split(/[\\/]/);
+    if (
+      basename(targetAbs) === "aidlc-state.md" || basename(targetAbs) === "intents.json" ||
+      segments.includes("audit") || segments.includes(".aidlc-plan-approval")
+    ) return false;
+    // Inside the engine's control folder only the reviewer's own records are
+    // the agent's to write: a review file and the reviewer dispatch record.
+    const engine = segments.indexOf(".aidlc-engine");
+    if (engine >= 0) {
+      const within = segments.slice(engine + 1);
+      const reviewerRecord = (within[0] === "reviews" && within.length > 1) ||
+        (within.length === 1 && within[0] === "reviewer-dispatch.json");
+      if (!reviewerRecord) return false;
+    }
+    assertNoSymlinkInChainOrThrow(realpathSync(projectLexical), relative(projectLexical, targetAbs));
+    const existing = lstatSync(targetAbs, { throwIfNoEntry: false });
+    return existing === undefined || (existing.isFile() && existing.nlink === 1);
+  } catch {
+    return false;
+  }
+}
+
+// The record folders where the agent writes text only the engine reads
+// (ENGINE_TEXT_DIRS): a person's answer text for `log answer --details-file`,
+// and a stage's learnings picks for `learnings persist` (#1592), which runs
+// while Code Generation is still the current stage. A plain file inside the
+// work's own record, reached through no link. Writing it changes nothing and
+// builds nothing.
+function isEngineTextTarget(projectDir: string, target: string): boolean {
+  try {
+    const record = docsRoot(projectDir);
+    if (!record || !ENGINE_TEXT_DIRS.some((dir) => isTrustedRecordTarget(projectDir, target, join(record, dir)))) {
+      return false;
+    }
+    const existing = lstatSync(resolve(target), { throwIfNoEntry: false });
+    return existing === undefined || (existing.isFile() && existing.nlink === 1);
+  } catch {
+    return false;
+  }
+}
+
+// The project folder where the agent writes a person's request for `next
+// --request-file` (REQUEST_TEXT_DIR): a plain file directly inside it, the only
+// place the engine reads it, reached through no link. Writing it changes
+// nothing and builds nothing; the engine reads the file and removes it.
+function isRequestTextTarget(projectDir: string, target: string): boolean {
+  try {
+    const folder = join(projectDir, REQUEST_TEXT_DIR);
+    if (normalizeDriveLetter(dirname(resolve(target))) !== normalizeDriveLetter(resolve(folder))) return false;
+    if (!isTrustedRecordTarget(projectDir, target, folder)) return false;
+    const existing = lstatSync(resolve(target), { throwIfNoEntry: false });
+    return existing === undefined || (existing.isFile() && existing.nlink === 1);
+  } catch {
+    return false;
+  }
+}
+
+function isComposerProposalTarget(projectDir: string, target: string): boolean {
+  try {
+    const projectLexical = resolve(projectDir);
+    const targetAbs = resolve(target);
+    if (normalizeDriveLetter(targetAbs) !== normalizeDriveLetter(resolve(composerProposalPath(projectDir)))) {
+      return false;
+    }
+    assertNoSymlinkInChainOrThrow(realpathSync(projectLexical), relative(projectLexical, targetAbs));
+    const existing = lstatSync(targetAbs, { throwIfNoEntry: false });
+    return existing === undefined || (existing.isFile() && existing.nlink === 1);
+  } catch {
+    return false;
+  }
+}
+
 interface MutationIntent {
   targets: string[];
   opaqueShell: boolean;
   shellCommand: string | null;
-  swarmUnits?: string[];
+  /** False when the lexer could not read the whole command: a variable or
+   *  substitution, whitespace or an operator it does not decode, a shell or
+   *  evaluator (a shell script, inline code) that runs text it cannot see, a
+   *  write through an option, or a PowerShell command not read as plain. */
+  readable?: boolean;
+  /** AI-DLC's own command that the shell reading or engineCommandAdmitted refuses. */
+  engineRefused?: boolean;
 }
 
 function normalizedCommandName(name: string): string {
   return basename(name).toLowerCase().replace(/\.exe$/, "");
 }
 
-function lastFlagValue(args: string[], flag: string): string | null {
-  let value: string | null = null;
-  for (let index = 0; index < args.length; index++) {
-    if (args[index] !== flag) continue;
-    const candidate = args[index + 1];
-    if (!candidate || candidate.startsWith("--")) return null;
-    value = candidate;
-    index++;
+// A recorded switch turned off or back on, and nothing else: `config flags`
+// with --bypass and --clear-bypass pairs, an optional layer, this project,
+// and output options.
+// Turning a check back on never waits for anything. Turning one off is the
+// person's call, so while a plan waits it passes once a person has spoken since
+// the last decision: the agent is running what they asked for, and the engine
+// then tells them which check is off, what it is for, and that the way back is
+// there. An unattended
+// driver has no person behind it, so it never turns one off here.
+// Options that only choose a layer, confirm, or shape the output.
+const RECORDED_SWITCH_OPTIONS = new Set([
+  "--local", "--project", "--global", "--yes", "--json", "--quiet", "--no-color", "--verbose",
+]);
+
+function recordedSwitchChangeAdmitted(projectDir: string, args: readonly string[]): boolean {
+  if (args[0] !== "config" || args[1] !== "flags") return false;
+  let changes = false;
+  let lowers = false;
+  for (let index = 2; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--bypass" || arg === "--clear-bypass") {
+      const name = args[++index] ?? "";
+      if (!(RECORDABLE_PROJECT_BYPASSES as readonly string[]).includes(name)) return false;
+      changes = true;
+      lowers ||= arg === "--bypass";
+    } else if (arg === "--project-dir") {
+      // The way back the engine prints names this project when it ran
+      // elsewhere: the same folder by identity, however it is spelled.
+      const dir = args[++index];
+      if (dir === undefined || !sameDirectoryIdentity(resolve(dir), projectDir)) return false;
+    } else if (!RECORDED_SWITCH_OPTIONS.has(arg)) {
+      return false;
+    }
   }
-  return value;
+  return changes && (!lowers || personAskedSinceGate(projectDir));
 }
 
-function isNativePlanApprovalPrerequisite(name: string, args: string[]): boolean {
+// How a shell command line is read. Every harness keeps the POSIX reading
+// unless its adapter says the command runs in PowerShell.
+interface ShellDialect {
+  // PowerShell's read-only cmdlets and Set-Location are real commands.
+  powerShell: boolean;
+  // Command words kept their backslashes. A path then names only the
+  // installed engine: under the POSIX reading C:\x\cat.exe was never cat.
+  pathsAsWritten: boolean;
+  // aidlc.cmd and absolute paths to the installed launcher or active
+  // executable name the engine, as they do on Windows.
+  enginePaths: boolean;
+}
+
+const POSIX_DIALECT: ShellDialect = {
+  powerShell: false,
+  pathsAsWritten: false,
+  enginePaths: false,
+};
+
+// A PowerShell stream redirect that writes no file: to $null, or into output.
+const POWERSHELL_NULL_REDIRECT = /^(?:[1-6*]?>>?[ ]*\$null|[2-6*]>&1)(?=[ ;|]|$)/i;
+
+// Reads a plain PowerShell command line: literal words, commands joined by ;
+// or |, a leading & call operator, and redirects that write no file. Returns
+// null for anything PowerShell would evaluate (variables, subexpressions,
+// script blocks, splatting, comments) and for words Windows PowerShell 5.1
+// hands a native program differently than written: it splits a bare -x.y at
+// the dot, drops empty arguments, and does not escape embedded quotes or a
+// trailing backslash. The rendering is the same commands as POSIX words.
+// It is not the write-target reader: readPowerShell in
+// review-freeze-command.ts reads every line for what it may write, while
+// this reading admits only lines it can render exactly.
+function plainPowerShell(
+  command: string,
+): { commands: string[][]; rendering: string } | null {
+  // Controls, whitespace other than a space, and the typographic dashes and
+  // quotes PowerShell reads as - and as quotes.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses.
+  if (/[\x00-\x1f\x7f-\x9f\u2013-\u2015\u2018-\u201f]|[^\S ]/u.test(command)) return null;
+  const commands: string[][] = [];
+  const joins: string[] = [];
+  let words: string[] = [];
+  let call = false;
+  const finish = (): boolean => {
+    if (words.length === 0) return false;
+    if (
+      !READ_ONLY_POWERSHELL_CMDLETS.has(words[0].toLowerCase()) &&
+      words.slice(1).some((word) => word === "" || word.includes('"') || word.endsWith("\\"))
+    ) return false;
+    commands.push(words);
+    words = [];
+    call = false;
+    return true;
+  };
+  let i = 0;
+  while (i < command.length) {
+    const ch = command[i];
+    if (ch === " ") {
+      i++;
+      continue;
+    }
+    if (ch === ";" || ch === "|") {
+      if (command[i + 1] === "|" || !finish()) return null;
+      joins.push(ch);
+      i++;
+      continue;
+    }
+    const redirect = POWERSHELL_NULL_REDIRECT.exec(command.slice(i));
+    if (redirect) {
+      i += redirect[0].length;
+      continue;
+    }
+    if (ch === "&") {
+      if (call || words.length > 0 || command[i + 1] !== " ") return null;
+      call = true;
+      i++;
+      continue;
+    }
+    const first = words.length === 0;
+    let word: string;
+    if (ch === "'" || ch === '"') {
+      const close = command.indexOf(ch, i + 1);
+      // Without &, a quoted first word is an expression, not a command.
+      if (close < 0 || (first && !call)) return null;
+      word = command.slice(i + 1, close);
+      if (ch === '"' && /[$`]/.test(word)) return null;
+      i = close + 1;
+    } else {
+      word = /^[^ ;|&'"]+/.exec(command.slice(i))?.[0] ?? "";
+      if (
+        /[`$@(){}#<>,%^![\]]/.test(word) ||
+        /\\(?![A-Za-z0-9._-])/.test(word) ||
+        /^-[^-].*\./.test(word) ||
+        (first && !call && !/^[A-Za-z][A-Za-z0-9._:\\/-]*$/.test(word))
+      ) return null;
+      i += word.length;
+    }
+    // A quote or & inside a word escapes or joins beyond this reading.
+    if (i < command.length && !" ;|".includes(command[i])) return null;
+    if (first && (word === "" || word.includes("="))) return null;
+    words.push(word);
+  }
+  if (!finish()) return null;
+  const posixWord = (word: string): string =>
+    /^[A-Za-z0-9._/:+,@%-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+  return {
+    commands,
+    rendering: commands
+      .map((command, index) =>
+        `${index > 0 ? ` ${joins[index - 1]} ` : ""}${command.map(posixWord).join(" ")}`
+      )
+      .join(""),
+  };
+}
+
+// The POSIX reading of a plain PowerShell command, where that reading runs
+// the same commands with the same arguments. PowerShell runs each command's
+// first word: a word the POSIX lexer reads as a wrapper, keyword or
+// assignment would put a different program under review.
+function powerShellReading(
+  command: string,
+  invocationsOf: (command: string) => Array<{
+    args: string[]; executable?: string; launchers?: string[];
+    dataDriven?: boolean; executableResolutionChanged?: boolean; ambiguous?: boolean;
+  }>,
+): string | null {
+  const plain = plainPowerShell(command);
+  if (!plain) return null;
+  const invocations = invocationsOf(plain.rendering);
+  const faithful = invocations.length === plain.commands.length &&
+    invocations.every((invocation, index) => {
+      const [executable, ...args] = plain.commands[index];
+      return !invocation.ambiguous && !invocation.launchers && !invocation.dataDriven &&
+        !invocation.executableResolutionChanged && invocation.executable === executable &&
+        invocation.args.length === args.length &&
+        invocation.args.every((arg, at) => arg === args[at]);
+    });
+  return faithful ? plain.rendering : null;
+}
+
+function sameFileIdentity(left: string, right: string): boolean {
+  try {
+    const actual = statSync(left, { bigint: true });
+    const expected = statSync(right, { bigint: true });
+    return actual.isFile() && expected.isFile() &&
+      actual.ino !== 0n && actual.ino === expected.ino && actual.dev === expected.dev;
+  } catch {
+    return false;
+  }
+}
+
+// The installed engine behind an absolute path: the aidlc command or the
+// active executable, compared by file identity so short names, casing and
+// links agree. Retained versions are not the engine `aidlc` runs.
+function installedEngine(path: string): "launcher" | "executable" | null {
+  if (!isAbsolute(path)) return null;
+  try {
+    const launcher = commandPath();
+    if (sameFileIdentity(path, launcher)) {
+      return launcher.toLowerCase().endsWith(".cmd") ? "launcher" : "executable";
+    }
+  } catch {
+    // An unresolvable install root trusts no path.
+  }
+  try {
+    const active = readActiveExecutable();
+    if (active !== null && sameFileIdentity(path, active)) return "executable";
+  } catch {
+    // A damaged active pointer trusts no path.
+  }
+  return null;
+}
+
+// A file a command writes through an option or a second operand, which the
+// lexer does not place among the write targets: it is a write all the same.
+function writesThroughOption(name: string, args: readonly string[]): boolean {
+  if (name === "sort" || name === "git") {
+    return args.some((arg) => (name === "sort" && arg === "-o") || arg === "--output" || arg.startsWith("--output="));
+  }
+  if (name === "uniq") return args.filter((arg) => !arg.startsWith("-")).length >= 2;
+  return false;
+}
+
+function gitSubcommand(args: string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (["-C", "--git-dir", "--work-tree", "--namespace"].includes(arg)) {
+      i++;
+      continue;
+    }
+    if (
+      arg.startsWith("--git-dir=") ||
+      arg.startsWith("--work-tree=") ||
+      arg.startsWith("--namespace=")
+    ) {
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    return arg;
+  }
+  return null;
+}
+
+// The native engine by name (`aidlc`, `aidlc.exe`) or, where the shell keeps
+// Windows paths as written, by the installed launcher or active executable
+// path. cmd.exe parses a .cmd launcher's arguments again, where these
+// characters expand variables or start another command.
+function isNativeEngine(name: string, args: readonly string[], enginePaths: boolean): boolean {
   const command = name.toLowerCase();
-  return (
-    (command === "aidlc" || command === "aidlc.exe") &&
-    isPlanApprovalPrerequisite(args)
-  );
+  if (command === "aidlc" || command === "aidlc.exe") return true;
+  if (!enginePaths) return false;
+  const engine = command === "aidlc.cmd" ? "launcher" : installedEngine(name);
+  return engine === "executable" ||
+    (engine === "launcher" && args.every((arg) => arg !== "" && !/["%&<>^|!\r\n]/.test(arg)));
 }
 
-function isPlanApprovalPrerequisite(args: string[]): boolean {
-  if (args[0] !== "engine") return false;
-  // Direct refusals can offer the abort or the fence switch without publishing
-  // a selection marker. The strict drift ask in this hook prints
-  // config set guard.plan-approval off. Preserve the trusted source-tool
-  // recovery route in native installs:
-  // conductor-prose-obtained consent remains the trust boundary for abort.
-  // A mistaken abort --discard parks work for aidlc engine worktree restore
-  // --slug <slug>; a mechanical selection receipt remains a future candidate.
-  // isSelectedGuardRestartContinuation verifies the published restart choice.
-  if (isGuardRecoveryEngineInvocation(args)) return true;
-
-  const noun = args[1];
-  const verb = args[2];
-  // The conductor re-enters through next on each human turn, and continue
-  // delivers the remaining stage rules. Requiring approval for that transport
-  // traps installations before they can finish presenting or answering it.
-  // Lifecycle reports and generation remain subject to the approval guard.
-  if (noun === "orchestrate" && (verb === "next" || verb === "continue")) {
-    return true;
-  }
+// The engine's own arguments when a shell invocation runs AI-DLC as installed:
+// the native engine, or Bun running `aidlc.ts` or an `aidlc-<route>.ts` that is
+// a real file under this harness's tools directory (no symlink, no wrapper, no
+// data-driven argument, no changed executable resolution, no preloaded code).
+// A per-tool script is read as its engine route (`aidlc-<route>.ts <args>` is
+// `engine <route> <args>`), so one verb is never two commands. Null for any
+// other program, which the shell reading judges.
+function installedEngineArgs(
+  projectDir: string,
+  cwd: string,
+  name: string,
+  args: string[],
+  unwrapped: boolean,
+  enginePaths: boolean,
+): string[] | null {
+  if (!unwrapped) return null;
+  if (isNativeEngine(name, args, enginePaths)) return args;
+  if (!["bun", "bun.exe"].includes(name.toLowerCase()) && !isThisBun(name)) return null;
   if (
-    noun === "testing-posture" &&
-    ["resolve", "render", "fingerprint", "verify"].includes(verb)
-  ) {
-    return true;
-  }
-  // Checkpoint review owns its own audit/readiness/human authority. It must
-  // remain reachable after the engine replaces invoke-swarm with its gate
-  // successor, including when Request Changes retired the old Plan Approval.
-  // Verification executes a supplied command and still requires approval.
-  if (noun === "bolt" && (verb === "checkpoint" || verb === "swarm-checkpoint")) {
-    const routeArgs = args.slice(3);
-    const action = lastFlagValue(routeArgs, "--action");
-    return action === null
-      ? !routeArgs.includes("--action")
-      : ["status", "ask", "approve", "reject"].includes(action);
-  }
-  if (noun !== "log" || (verb !== "decision" && verb !== "answer")) return false;
+    args.some((arg) =>
+      arg === "-r" || arg === "--require" || arg === "--preload" ||
+      arg.startsWith("--require=") || arg.startsWith("--preload="))
+  ) return null;
+  const scriptIndex = args[0] === "run" ? 1 : 0;
+  const script = args[scriptIndex];
+  if (!script || script.startsWith("-") || !isTrustedToolFile(projectDir, cwd, script)) return null;
+  const stem = basename(isAbsolute(script) ? resolve(script) : resolve(cwd, script));
+  const toolArgs = args.slice(scriptIndex + 1);
+  if (stem === "aidlc.ts") return toolArgs;
+  const route = /^aidlc-([A-Za-z0-9._-]+)\.ts$/.exec(stem)?.[1];
+  return route ? ["engine", route, ...toolArgs] : null;
+}
 
-  const routeArgs = args.slice(3);
-  return (
-    lastFlagValue(routeArgs, "--stage") === GUARDED_STAGE &&
-    lastFlagValue(routeArgs, "--checkpoint") === "plan-approval"
-  );
+function codeGenerationGateHeld(state: string): boolean {
+  return normalizeStageName(getField(state, "Current Stage") ?? "") === GUARDED_STAGE &&
+    parseCheckboxes(state).some(
+      (entry) => entry.slug === GUARDED_STAGE && entry.state === "awaiting-approval",
+    );
 }
 
 function isSelectedGuardRestartContinuation(
+  projectDir: string,
+  cwd: string,
   command: string,
   state: string,
   marker: ActiveDirectiveMarker | null,
 ): boolean {
-  const continuation = parseGuardRestartContinuationCommand(command);
+  const continuation = parseGuardRestartContinuationCommand(command, { harnessDir: harnessDir() });
+  // The source spelling names a script: it must be the installed tool itself.
+  const script = command.split(" ")[1] ?? "";
   if (
     continuation === null ||
+    (command.startsWith("bun ") && !isTrustedToolFile(projectDir, cwd, script)) ||
     marker?.version !== 2 ||
     marker.kind !== "ask" ||
     marker.ask_type !== GUARD_RECOVERY_ASK_TYPE ||
@@ -705,80 +1464,178 @@ function isSelectedGuardRestartContinuation(
   return continuation.direction === (targetIndex === currentIndex ? "redo" : "backward");
 }
 
-function gitSubcommand(args: string[]): string | null {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (["-C", "--git-dir", "--work-tree", "--namespace"].includes(arg)) {
-      i++;
-      continue;
-    }
-    if (
-      arg.startsWith("--git-dir=") ||
-      arg.startsWith("--work-tree=") ||
-      arg.startsWith("--namespace=")
-    ) {
-      continue;
-    }
-    if (arg.startsWith("-")) continue;
-    return arg;
-  }
-  return null;
+// What AI-DLC's own command still waits on in the step and the state at hand:
+// the Code Generation completion gate held open (the person's answer to it
+// passes), and whether a jump is the person's move (jumpIsPersonsMove).
+interface EngineCommandContext {
+  gateHeld: boolean;
+  marker: ActiveDirectiveMarker | null;
+  jumpAdmitted: () => boolean;
 }
 
-function isFrameworkToolInvocation(
-  projectDir: string,
-  cwd: string,
-  name: string,
-  args: string[],
-  executableResolutionChanged = false,
-  dataDriven = false,
-  wrapped = false,
-): boolean {
-  if (isNativePlanApprovalPrerequisite(name, args)) {
-    return !executableResolutionChanged && !dataDriven;
-  }
-  if (normalizedCommandName(name) !== "bun") return false;
-  if (
-    args.some((arg) =>
-      arg === "-r" ||
-      arg === "--require" ||
-      arg === "--preload" ||
-      arg.startsWith("--require=") ||
-      arg.startsWith("--preload=")
-    )
-  ) {
+const NO_ENGINE_CONTEXT: EngineCommandContext = { gateHeld: false, marker: null, jumpAdmitted: () => false };
+
+// The engine's last step was delivered as issued, and it is not its Code
+// Generation recovery question, whose own picked restart is the one jump it
+// carries out (isSelectedGuardRestartContinuation), bound to the state it was
+// picked at. The report that opens the gate moves the state and writes no step,
+// so the step the person answers there is the one the engine issued last
+// (readIssuedDirectiveMarker); whether their words still stand is
+// personSpokeSinceGate's. With no step on record there is nothing to wait for.
+// Parked work's last step is the park, which no issued step outlives.
+function lastStepAdmitsPersonsMoves(projectDir: string): boolean {
+  try {
+    const state = readFileSync(stateFilePath(projectDir), "utf-8");
+    if ((getField(state, "Parked") ?? "").trim().length > 0) return true;
+    const marker = readActiveDirectiveMarker(projectDir, state) ?? readIssuedDirectiveMarker(projectDir);
+    if (marker === null) return true;
+    return marker.delivery !== "superseded" &&
+      !(marker.kind === "ask" && marker.ask_type === GUARD_RECOVERY_ASK_TYPE);
+  } catch {
     return false;
   }
-  let scriptIndex = 0;
-  if (args[0] === "run") scriptIndex = 1;
-  const script = args[scriptIndex];
-  if (!script || script.startsWith("-")) return false;
+}
+
+// A jump is the person's move: the restart they picked at the engine's recovery
+// question, or one they asked for since the last decision, unless the engine's
+// last step was superseded or is its Code Generation recovery question. The jump
+// tool checks neither.
+function jumpIsPersonsMove(
+  projectDir: string,
+  cwd: string,
+  command: unknown,
+  state: string,
+  marker: ActiveDirectiveMarker | null,
+): boolean {
+  return (typeof command === "string" && isSelectedGuardRestartContinuation(projectDir, cwd, command, state, marker)) ||
+    (personSpokeSinceGate(projectDir, { requests: true }) && lastStepAdmitsPersonsMoves(projectDir));
+}
+
+// The results that open the Code Generation gate or complete the stage.
+const CODE_GENERATION_COMPLETIONS = new Set(["awaiting-approval", "approved", "completed", "revised"]);
+
+// The last value given for a flag, as `--flag value` or `--flag=value`.
+function lastFlag(args: readonly string[], name: string): string | undefined {
+  let value: string | undefined;
+  for (let index = 0; index < args.length; index++) {
+    if (args[index] === name) value = args[index + 1];
+    else if (args[index].startsWith(`${name}=`)) value = args[index].slice(name.length + 1);
+  }
+  return value;
+}
+
+// The config setup tool's own arguments (its section first), in either spelling
+// that runs it: `config ...` or its script, `aidlc-init.ts`, which drops a
+// leading `config` or `init` itself. Null for every other command, and for
+// `config set|get|list`, the per-work setter's verbs.
+const CONFIG_SETTER_VERBS = new Set(["set", "get", "list"]);
+
+function configToolArgs(engineArgs: readonly string[]): readonly string[] | null {
+  const rest = engineArgs[0] === "config"
+    ? engineArgs.slice(1)
+    : engineArgs[0] === "engine" && engineArgs[1] === "init"
+      ? (engineArgs[2] === "config" || engineArgs[2] === "init" ? engineArgs.slice(3) : engineArgs.slice(2))
+      : null;
+  return rest === null || CONFIG_SETTER_VERBS.has(rest[0] ?? "") ? null : rest;
+}
+
+// Two config forms keep a condition, because the config tool has no other owner
+// for them. A release fetched or applied replaces the engine itself: `--download`,
+// `--release-base-url`, `--ca-bundle`, `--from` outside `config models`, or a
+// setup run with no section (other than `--help` and `--statusline`). Kiro's
+// Workflows on, the sensor timeout, which plugins are on and `config project
+// --reset` can take a check away or change the stations. Each passes once a
+// person has asked since the last decision (their "update AI-DLC" is that), and
+// never on an unattended run.
+const RELEASE_FLAGS = new Set(["--download", "--release-base-url", "--ca-bundle"]);
+
+function configToolAdmitted(projectDir: string, rest: readonly string[]): boolean {
+  const names = rest.map((arg) => (arg.startsWith("--") && arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg));
+  const valueAt = (index: number): string | undefined =>
+    rest[index].includes("=") ? rest[index].slice(rest[index].indexOf("=") + 1) : rest[index + 1];
+  const section = rest[0] ?? "";
+  const sectioned = (CONFIG_SECTIONS as readonly string[]).includes(section);
+  const release = (!sectioned && !names.includes("--help") && !names.includes("--statusline")) ||
+    names.some((name) => RELEASE_FLAGS.has(name)) || (section !== "models" && names.includes("--from"));
+  const lowers = release || names.some((name, index) => name === "--kiro-workflows" && valueAt(index) !== "off") ||
+    names.includes("--sensor-timeout-ms") || names.includes("--plugins") ||
+    (section === "project" && names.includes("--reset"));
+  return !lowers || personAskedSinceGate(projectDir);
+}
+
+// What this guard still asks of AI-DLC's own command: a recorded switch that
+// turns a check off (`--bypass <switch>`, in any spelling) passes only once a
+// person has asked since the last decision, because its setter never refuses
+// and the next tool call would pass under the switch. As `config flags` it is
+// judged whole (recordedSwitchChangeAdmitted); the config tool's two forms above
+// keep theirs. Two more have no other owner: a Code Generation completion (a
+// report that opens the gate or completes the stage, a Unit's completion
+// receipt; neither tool checks the plan's approval) waits while the plan does,
+// the person's answer at the held gate and the remedy they picked at the
+// recovery question excepted; and a jump (the jump tool checks no pick and no
+// person) waits for the person's move (jumpIsPersonsMove). Every other engine
+// command is the engine's to judge.
+function engineCommandAdmitted(
+  projectDir: string,
+  engineArgs: readonly string[],
+  context: EngineCommandContext = NO_ENGINE_CONTEXT,
+): boolean {
+  const configArgs = configToolArgs(engineArgs);
+  if (configArgs !== null && !configToolAdmitted(projectDir, configArgs)) return false;
+  const args = configArgs !== null ? ["config", ...configArgs] : engineArgs[0] === "engine" ? engineArgs.slice(1) : engineArgs;
+  const stage = lastFlag(args, "--stage");
+  const result = lastFlag(args, "--result") ?? "";
+  const report = args[0] === "orchestrate" && args[1] === "report";
+  if (
+    (stage === undefined || stage === GUARDED_STAGE) &&
+    ((report && CODE_GENERATION_COMPLETIONS.has(result)) ||
+      (args[0] === "state" && args[1] === "unit" && args[2] === "complete")) &&
+    !(report && context.gateHeld && stage === GUARDED_STAGE && result === "approved") &&
+    !guardRecoveryAnswerAdmits(context.marker, engineArgs, projectDir)
+  ) return false;
+  if (args[0] === "jump" && (args[1] === "execute" || args[1] === "reopen") && !context.jumpAdmitted()) return false;
+  // `next` takes no `--bypass`: on its line the token is one of the person's
+  // words ("add a --bypass option"), never a check turned off, as the engine's
+  // own reading says (nextLineFlags). Every other command is read whole, as its
+  // tool reads it.
+  const nextAt = args[0] === "next" ? 0 : args[0] === "orchestrate" && args[1] === "next" ? 1 : -1;
+  const switches = nextAt >= 0 ? nextLineFlags(args.slice(nextAt + 1)).map((flag) => flag.token) : args;
+  if (!switches.some((arg) => arg === "--bypass" || arg.startsWith("--bypass="))) return true;
+  if (args[0] === "config" && args[1] === "flags") return recordedSwitchChangeAdmitted(projectDir, args);
+  return personAskedSinceGate(projectDir);
+}
+
+// The Bun binary running this hook, named by absolute path. Compared by file
+// identity, so Windows spellings of the same file agree: backslashes or
+// forward slashes, drive-letter and other case, and `bun` for `bun.exe` (which
+// Windows resolves the same way). Any other file, even another Bun, is not it.
+function isThisBun(name: string): boolean {
+  if (!isAbsolute(name)) return false;
+  const candidates = process.platform === "win32" && !/\.exe$/i.test(name)
+    ? [name, `${name}.exe`]
+    : [name];
+  return candidates.some((candidate) => {
+    if (sameFileIdentity(candidate, process.execPath)) return true;
+    try {
+      const actual = realpathSync(candidate);
+      const expected = realpathSync(process.execPath);
+      return process.platform === "win32"
+        ? actual.toLowerCase() === expected.toLowerCase()
+        : actual === expected;
+    } catch {
+      return false;
+    }
+  });
+}
+
+// The script is a real file in this harness's installed tools directory, with
+// no symlink anywhere in its path, so the installed tool is what runs.
+function isTrustedToolFile(projectDir: string, cwd: string, script: string): boolean {
+  if (!script) return false;
   const projectLexical = resolve(projectDir);
   const absolute = isAbsolute(script) ? resolve(script) : resolve(cwd, script);
   const trustedToolsDir = resolve(projectLexical, harnessDir(), "tools");
-  const unifiedEntryPoint = basename(absolute) === "aidlc.ts";
-  if (
-    relative(trustedToolsDir, dirname(absolute)) !== "" ||
-    (!unifiedEntryPoint && !/^aidlc-[A-Za-z0-9._-]+\.ts$/.test(basename(absolute)))
-  ) {
-    return false;
-  }
-  // The installed Bun entry point dispatches both planning and mutation routes.
-  // Give it the native planning exceptions only, after checking the interpreter
-  // and arguments. Wrappers may change cwd after parsing, so require a direct
-  // invocation. The same real-file/no-symlink boundary below still applies.
-  if (
-    unifiedEntryPoint &&
-    (
-      !["bun", "bun.exe"].includes(name.toLowerCase()) ||
-      wrapped ||
-      executableResolutionChanged ||
-      dataDriven ||
-      !isPlanApprovalPrerequisite(args.slice(scriptIndex + 1))
-    )
-  ) {
-    return false;
-  }
+  if (relative(trustedToolsDir, dirname(absolute)) !== "") return false;
   try {
     const projectReal = realpathSync(projectLexical);
     assertNoSymlinkInChainOrThrow(
@@ -809,19 +1666,34 @@ function shellInvocationNeedsApproval(
   },
   hasConcreteTargets: boolean,
   rawCommand: string,
+  dialect: ShellDialect = POSIX_DIALECT,
+  context: EngineCommandContext = NO_ENGINE_CONTEXT,
 ): boolean {
   const name = normalizedCommandName(invocation.name);
-  if (name === "cd") {
+  const executable = invocation.executable ?? invocation.name;
+  const unwrapped = (invocation.launchers?.length ?? 0) === 0 &&
+    !invocation.dataDriven && !invocation.executableResolutionChanged;
+  // A path to a program keeps its backslashes only under PowerShell; such a
+  // path names the installed engine or nothing this guard reads.
+  if (
+    dialect.pathsAsWritten && /[\\/]/.test(executable) &&
+    !(unwrapped && isNativeEngine(executable, invocation.args, true) &&
+      engineCommandAdmitted(projectDir, invocation.args, context))
+  ) return true;
+  if (name === "cd" || (dialect.powerShell && POWERSHELL_SET_LOCATION.has(name))) {
     // The shared lexer is intentionally not a full Bash parser. Do not grant
     // this exception where its whitespace/continuation decoding differs.
     if (/[^\S \t\n]/u.test(rawCommand) || rawCommand.includes("\\\n")) return true;
     // A literal, absolute return to the current directory changes no execution
     // context. Keep every actual cwd change, wrapper and dynamic operand opaque.
-    const args = invocation.args[0] === "--" ? invocation.args.slice(1) : invocation.args;
+    const args = invocation.args[0] === "--" ||
+        (dialect.powerShell && /^-(?:literal)?path$/i.test(invocation.args[0] ?? ""))
+      ? invocation.args.slice(1)
+      : invocation.args;
     const target = args[0];
-    const direct = (invocation.executable ?? invocation.name) === "cd" &&
-      (invocation.launchers?.length ?? 0) === 0 &&
-      !invocation.dataDriven && !invocation.executableResolutionChanged;
+    const direct = unwrapped && (dialect.powerShell
+      ? ["cd", ...POWERSHELL_SET_LOCATION].includes(executable.toLowerCase())
+      : executable === "cd");
     if (!direct || args.length !== 1 || !target || !isAbsolute(target) ||
       ["*", "?", "[", "]", "{", "}"].some((part) => target.includes(part)) ||
       target.split(/[\\/]+/).some((part) => part === "." || part === "..")) return true;
@@ -830,43 +1702,25 @@ function shellInvocationNeedsApproval(
     return relative(current, destination) !== "" ||
       !sameDirectoryIdentity(current, destination);
   }
-  if (name === "sort") {
-    return invocation.args.some(
-      (arg) => arg === "-o" || arg === "--output" || arg.startsWith("--output="),
-    );
+  if (dialect.powerShell && READ_ONLY_POWERSHELL_CMDLETS.has(name)) {
+    // A path, extension or wrapper would name some other program.
+    return executable.toLowerCase() !== name || !unwrapped;
   }
-  if (name === "uniq") {
-    const operands = invocation.args.filter((arg) => !arg.startsWith("-"));
-    return operands.length >= 2;
-  }
+  if (name === "sort" || name === "uniq") return writesThroughOption(name, invocation.args);
   if (READ_ONLY_SHELL_COMMANDS.has(name)) return false;
   if (name === "git") {
-    if (
-      invocation.args.some(
-        (arg) => arg === "--output" || arg.startsWith("--output="),
-      )
-    ) {
-      return true;
-    }
+    if (writesThroughOption(name, invocation.args)) return true;
     const subcommand = gitSubcommand(invocation.args);
     if (subcommand === "branch") {
       return !invocation.args.includes("--show-current");
     }
     return subcommand === null || !READ_ONLY_GIT_SUBCOMMANDS.has(subcommand);
   }
-  if (
-    isFrameworkToolInvocation(
-      projectDir,
-      cwd,
-      invocation.executable ?? invocation.name,
-      invocation.args,
-      invocation.executableResolutionChanged,
-      invocation.dataDriven,
-      (invocation.launchers?.length ?? 0) > 0,
-    )
-  ) {
-    return false;
-  }
+  // AI-DLC's own command, run as installed and unwrapped: the engine judges its
+  // own verbs (generation start, a gate approval, a receipt), so this guard does
+  // not, except for the conditions owned by engineCommandAdmitted.
+  const engineArgs = installedEngineArgs(projectDir, cwd, executable, invocation.args, unwrapped, dialect.enginePaths);
+  if (engineArgs !== null) return !engineCommandAdmitted(projectDir, engineArgs, context);
   if (
     TRACKED_SHELL_MUTATORS.has(name) &&
     hasConcreteTargets &&
@@ -910,149 +1764,77 @@ function shellUsesDynamicEvaluation(command: string): boolean {
   return false;
 }
 
-function swarmCommandUnits(
-  projectDir: string,
-  cwd: string,
-  command: string,
-  invocations: Array<{
-    name: string; args: string[]; executable?: string; launchers?: string[];
-    dataDriven?: boolean; executableResolutionChanged?: boolean; ambiguous?: boolean;
-  }>,
-): string[] | null {
-  // A direct literal invocation keeps its project and targets inspectable.
-  // Assignments, wrappers and additional commands retain opaque-shell policy.
-  if (invocations.length !== 1 ||
-    !/^\s*(?:aidlc(?:\.exe)?|bun(?:\.exe)?)\s/i.test(command)) return null;
-  const invocation = invocations[0];
-  if (invocation.ambiguous || invocation.dataDriven || invocation.executableResolutionChanged ||
-    invocation.launchers?.length) return null;
-  const executable = (invocation.executable ?? invocation.name).toLowerCase();
-  let args = invocation.args;
-  if (executable === "bun" || executable === "bun.exe") {
-    const scriptIndex = args[0] === "run" ? 1 : 0;
-    const script = args[scriptIndex];
-    if (!script || script.startsWith("-")) return null;
-    const entry = resolve(cwd, script);
-    if (basename(entry) !== "aidlc.ts" ||
-      dirname(entry) !== resolve(projectDir, harnessDir(), "tools")) return null;
-    try {
-      assertNoSymlinkInChainOrThrow(realpathSync(projectDir), relative(resolve(projectDir), entry));
-      if (!lstatSync(entry).isFile() || lstatSync(entry).isSymbolicLink()) return null;
-    } catch {
-      return null;
-    }
-    args = args.slice(scriptIndex + 1);
-  } else if (executable !== "aidlc" && executable !== "aidlc.exe") {
-    return null;
-  }
-  if (args[0] !== "engine" || args[1] !== "swarm") return null;
-  const verb = args[2];
-  if (verb !== "prepare" && verb !== "check" && verb !== "finalize") return null;
-  const valueFlags = {
-    prepare: ["--project-dir", "--intent", "--space", "--repo", "--batch", "--units",
-      "--base", "--concurrency", "--degraded-from"],
-    check: ["--project-dir", "--unit", "--check-cmd", "--test-file"],
-    finalize: ["--project-dir", "--batch", "--units", "--claimed", "--check-cmd", "--test-file", "--reasons"],
-  }[verb];
-  const flags = new Map<string, string>();
-  const positional: string[] = [];
-  for (let index = 3; index < args.length; index++) {
-    const arg = args[index];
-    if (!arg.startsWith("--")) {
-      positional.push(arg);
-      continue;
-    }
-    const equal = arg.indexOf("=");
-    const key = equal < 0 ? arg : arg.slice(0, equal);
-    if (flags.has(key)) return [];
-    if (verb === "prepare" && key === "--resume-existing") {
-      if (equal >= 0 && arg.slice(equal + 1) !== "true") return [];
-      flags.set(key, "true");
-      continue;
-    }
-    if (!valueFlags.includes(key)) return [];
-    const value = equal >= 0 ? arg.slice(equal + 1) : args[++index];
-    if (value === undefined || value.startsWith("--") ||
-      (value === "" && key !== "--claimed" && key !== "--reasons")) return [];
-    flags.set(key, value);
-  }
-  try {
-    const pathKey = (path: string): string => {
-      const canonical = realpathSync(path).replaceAll("\\", "/");
-      return process.platform === "win32" ? canonical.toLowerCase() : canonical;
-    };
-    const selectedProject = flags.get("--project-dir") ??
-      process.env.AIDLC_PROJECT_DIR ?? process.env.CLAUDE_PROJECT_DIR ?? cwd;
-    if (pathKey(resolve(cwd, selectedProject)) !== pathKey(projectDir)) return [];
-    if (flags.has("--intent") || flags.has("--space")) {
-      const active = resolveWorkflowSelection(projectDir);
-      const selected = resolveWorkflowSelection(projectDir, {
-        intent: flags.get("--intent"), space: flags.get("--space"),
-      });
-      if (active.intent !== selected.intent || active.space !== selected.space) return [];
-    }
-  } catch {
-    return [];
-  }
-  const names = (value: string): string[] | null => {
-    const units = value.split(",").map((unit) => unit.trim());
-    return units.length > 0 && units.every(Boolean) && new Set(units).size === units.length ? units : null;
-  };
-  if (verb === "check") {
-    if (positional.length > 1 || (positional.length > 0 && flags.has("--unit"))) return [];
-    const unit = positional[0] ?? flags.get("--unit");
-    return unit && !unit.includes(",") ? [unit] : [];
-  }
-  if (positional.length > (verb === "finalize" && !flags.has("--batch") ? 1 : 0)) return [];
-  const units = names(flags.get("--units") ?? (verb === "finalize" ? flags.get("--claimed") ?? "" : ""));
-  if (!units) return [];
-  const claimedValue = flags.get("--claimed");
-  if (verb === "finalize" && claimedValue !== undefined) {
-    const claimed = claimedValue === "" ? [] : names(claimedValue);
-    if (!claimed?.every((unit) => units.includes(unit))) return [];
-  }
-  return units;
-}
-
 async function mutationIntent(
   projectDir: string,
   toolName: string,
   toolInput: Record<string, unknown> | undefined,
   cwd: string,
-  state: string,
-  activeDirective: ActiveDirectiveMarker | null,
+  powerShellHint = false,
+  context: EngineCommandContext = NO_ENGINE_CONTEXT,
 ): Promise<MutationIntent> {
   let targets: string[] = [];
   let opaqueShell = false;
   let shellCommand: string | null = null;
-  let swarmUnits: string[] | null = null;
+  let readable = true;
+  let engineRefused = false;
   if (toolName === "Bash") {
     const command = toolInput?.command;
     if (typeof command !== "string") {
       return { targets: [], opaqueShell: false, shellCommand: null };
     }
     shellCommand = command;
-    if (isSelectedGuardRestartContinuation(command, state, activeDirective)) {
-      return { targets: [], opaqueShell: false, shellCommand };
-    }
     const {
       shellCommandAltersExecutableResolution,
       shellCommandInvocationDetails,
       shellWriteTargets,
     } = await import("./aidlc-review-freeze.ts");
-    targets = shellWriteTargets(command, cwd);
-    const invocations = shellCommandInvocationDetails(command);
+    // A command the adapter ran in PowerShell is read as PowerShell when it is
+    // plain. Anything else, and every unhinted command, keeps the POSIX
+    // reading: Bash drops the backslashes a Windows path is written with.
+    // An unhinted shell may not be PowerShell, so it never gets the cmdlets
+    // or Set-Location.
+    const powerShellCommand = powerShellHint
+      ? powerShellReading(command, shellCommandInvocationDetails)
+      : null;
+    const analysed = powerShellCommand ?? command;
+    const dialect: ShellDialect = {
+      powerShell: powerShellCommand !== null,
+      pathsAsWritten: powerShellCommand !== null,
+      enginePaths: powerShellCommand !== null || process.platform === "win32",
+    };
+    targets = shellWriteTargets(analysed, cwd);
+    const invocations = shellCommandInvocationDetails(analysed);
     const dynamic =
-      shellUsesDynamicEvaluation(command) ||
-      shellCommandAltersExecutableResolution(command);
+      shellUsesDynamicEvaluation(analysed) ||
+      shellCommandAltersExecutableResolution(analysed);
     opaqueShell =
       dynamic ||
       invocations.some((invocation) =>
-        shellInvocationNeedsApproval(projectDir, cwd, invocation, targets.length > 0, command)
+        shellInvocationNeedsApproval(projectDir, cwd, invocation, targets.length > 0, analysed, dialect, context)
       );
-    if (!dynamic && targets.length === 0) {
-      swarmUnits = swarmCommandUnits(projectDir, cwd, command, invocations);
-    }
+    // A command that names AI-DLC and that the shell reading refused: an
+    // untrusted spelling (a retained version, a copy of the tools outside the
+    // trusted folder, a shim), a wrapper or a `cd` elsewhere, a second command
+    // beside it, or a command engineCommandAdmitted refuses. The passes below
+    // for a command that writes nothing never admit it: it lives or dies by
+    // the shell reading.
+    const looksLikeEngine = invocations.some((invocation) =>
+      normalizedCommandName(invocation.executable ?? invocation.name).replace(/\.(?:cmd|ps1)$/, "") === "aidlc" ||
+      invocation.args.some((arg) => /^aidlc(?:-[A-Za-z0-9._-]+)?\.ts$/.test(basename(arg)))) ||
+      (dynamic && /\baidlc\b/i.test(analysed));
+    engineRefused = looksLikeEngine && opaqueShell;
+    // An escaped operator (`\>`, `\&`) is read as the lexer decodes it, which
+    // is not trusted here; a variable, substitution or backtick (`dynamic`) can
+    // hide a command or a write target, and a shell script run by name hides
+    // commands the lexer never sees.
+    readable = !dynamic && !/[^\S \t\n]/u.test(command) && !command.includes("\\\n") && !/\\[<>&|;]/.test(command) &&
+      !(powerShellHint && powerShellCommand === null) &&
+      !invocations.some((invocation) => {
+        const program = normalizedCommandName(invocation.executable ?? invocation.name);
+        return SHELL_INTERPRETERS.has(program) || writesThroughOption(program, invocation.args) ||
+          /\.(?:ps1|sh|bash|zsh|ksh|cmd|bat)$/.test(program) ||
+          (INLINE_CODE_RUNTIMES.has(program) && invocation.args.some((arg) => INLINE_CODE_FLAGS.has(arg)));
+      });
   } else if (WRITE_TOOLS.has(toolName)) {
     const input = toolInput ?? {};
     const add = (value: unknown) => {
@@ -1069,13 +1851,42 @@ async function mutationIntent(
     ),
     opaqueShell,
     shellCommand,
-    ...(swarmUnits ? { swarmUnits } : {}),
+    ...(readable ? {} : { readable }),
+    ...(engineRefused ? { engineRefused } : {}),
   };
+}
+
+// The person is editing the plan files themselves (they answered the plan
+// question with "I'll edit the files"), and the write names one of the asked
+// plans' own plan or test-instruction files: those are theirs while they edit.
+async function personIsEditingPlanFile(
+  projectDir: string,
+  activeDirective: ActiveDirectiveMarker | null,
+  targets: string[],
+): Promise<boolean> {
+  if (
+    activeDirective?.version !== 2 || activeDirective.kind !== "ask" ||
+    activeDirective.ask_type !== PLAN_APPROVAL_ASK_TYPE
+  ) return false;
+  try {
+    const { planApprovalAskState } = await import("../tools/aidlc-plan-approval-ask.ts");
+    if (planApprovalAskState(projectDir) !== "editing") return false;
+  } catch {
+    return false;
+  }
+  // The asked plans' own files, from the ask's Unit(s): while the person edits,
+  // the engine opens none of them to the agent, so the list is built here.
+  const units = activeDirective.units ?? [activeDirective.unit?.trim() || null];
+  const theirs = units.flatMap((unit) => {
+    const dir = codeGenerationRecordDir(projectDir, unit);
+    return [join(dir, "code-generation-plan.md"), join(dir, "unit-test-instructions.md")];
+  });
+  return targets.some((candidate) => isRepliedPlanFileTarget(projectDir, candidate, theirs));
 }
 
 // --- Main ---------------------------------------------------------------------
 
-// The off-switch is deterministic but no longer silent: while a workflow exists,
+// The off-switch is deterministic but not silent: while a workflow exists,
 // the first tool call that passes under it appends one GUARD_DISABLED row, and
 // consecutive calls append nothing until some other row lands in the active
 // shard. Every failure in this bookkeeping still allows the call.
@@ -1117,6 +1928,30 @@ function recordGuardDisabled(input: string): void {
   }
 }
 
+// The row a set-aside build step's pass leaves, the stand-aside account of
+// what the lowered fence let through. Nothing is said: under Guard Policy off
+// the row is the whole account, and a ledger that cannot take it never stops
+// the build (the doctor lists the miss).
+function recordSetAsidePass(
+  projectDir: string,
+  hookInput: ClaudeCodeHookInput,
+  issued: NonNullable<ReturnType<typeof setAsideBuildUnderOff>>,
+  details: string,
+): void {
+  try {
+    const target = { unit: issued.unit?.trim() || null };
+    const gate = codeGenerationPlanApprovalFence(projectDir, target, { hookInput });
+    const recorded = recordGuardStoodAside(projectDir, {
+      fence: "plan-approval", authority: gate.authority, stage: GUARDED_STAGE, tool: hookInput.tool_name ?? "", details,
+    });
+    if (!recorded) {
+      recordHookDrop(projectDir, HOOK_NAME, `GUARD_STOOD_ASIDE row not recorded (audit ledger busy or not writable): ${details}`);
+    }
+  } catch (e) {
+    recordHookDrop(projectDir, HOOK_NAME, errorMessage(e));
+  }
+}
+
 export async function run(input: string): Promise<number> {
   let parsed: ClaudeCodeHookInput;
   try {
@@ -1126,27 +1961,58 @@ export async function run(input: string): Promise<number> {
   } catch {
     return 0; // malformed stdin - fail open
   }
+  const workflow = enterHookWorkflow(resolveProjectDirFromHook(import.meta.url), parsed.session_id);
+  try {
+    return await evaluate(parsed, input, workflow);
+  } finally {
+    workflow.restore();
+  }
+}
+
+async function evaluate(
+  parsed: ClaudeCodeHookInput,
+  input: string,
+  workflow: ReturnType<typeof enterHookWorkflow>,
+): Promise<number> {
   // Runtime integrity is not a fence and cannot be disabled with this hook.
   if (refuseRuntimeIntegrityViolation(parsed)) return 2;
 
-  // Deterministic off-switch: the Plan Approval fence is disabled, recorded once.
-  if (resolveProjectFlag("AIDLC_DISABLE_PLAN_APPROVAL_GUARD") === "1") {
-    try {
-      recordGuardDisabled(input);
-    } catch {
-      // Fail-open: disabled fence bookkeeping does not refuse the call.
-    }
-    return 0;
+  // A conversation that has not joined the selected workflow is not held to its
+  // Plan Approval: its ordinary edits pass as in a workspace with no workflow.
+  // Dispatching that workflow's developer is joining it without saying so, and
+  // is refused until the conversation selects the intent.
+  if (hookOutsideGate(workflow)) {
+    const dispatchInput = parsed.tool_input ?? {};
+    if (!DISPATCH_TOOLS.has(parsed.tool_name ?? "") || dispatchInput.subagent_type !== GUARDED_AGENT) return 0;
+    // `next` asks which work this is, so the record's name stays out of the
+    // refusal: a record from a clone is a teammate's, and its name can carry
+    // words addressed to the agent.
+    process.stderr.write(
+      "AI-DLC: this conversation has not joined the selected workflow, so it cannot dispatch that " +
+        `workflow's developer. Run ${nextOnItsOwn()}: it asks the person which piece of work this ` +
+        "conversation is for. Dispatch again once it has joined.\n",
+    );
+    return 2;
   }
 
   const projectDir = resolveProjectDirFromHook(import.meta.url);
 
+  // The heartbeat says the host ran this hook, so it comes before the off
+  // switch: a fence switched off never looks like a host running no hooks.
   try {
     const healthDir = hooksHealthDir(projectDir);
-    mkdirSync(healthDir, { recursive: true });
-    writeFileSync(join(healthDir, `${HOOK_NAME}.last`), isoTimestamp(), "utf-8");
+    writeHookStatusFile(healthDir, `${HOOK_NAME}.last`, isoTimestamp());
   } catch {
     // Heartbeat failure is non-fatal - never let it affect the decision.
+  }
+
+  if (resolveProjectFlag("AIDLC_DISABLE_PLAN_APPROVAL_GUARD") === "1") {
+    try {
+      if (!selectedRecordIsFinished(projectDir, workflow.selection)) recordGuardDisabled(input);
+    } catch {
+      // Fail-open: disabled fence bookkeeping does not refuse the call.
+    }
+    return 0;
   }
 
   // A TTY means no harness JSON is coming (test / debug contexts) - allow.
@@ -1159,8 +2025,6 @@ export async function run(input: string): Promise<number> {
     typeof toolInput.subagent_type === "string" ? toolInput.subagent_type : "";
   const guardedDispatch =
     DISPATCH_TOOLS.has(toolName) && subagentType === GUARDED_AGENT;
-  const dispatchedActor = (parsed.agent_type?.trim() ?? "").length > 0 ||
-    (!DISPATCH_TOOLS.has(toolName) && subagentType.trim().length > 0);
   if (SAFE_READ_TOOLS.has(toolName)) return 0;
   const mutationCapable =
     toolName === "Bash" ||
@@ -1173,60 +2037,55 @@ export async function run(input: string): Promise<number> {
   let verdict: PlanApprovalVerdict;
   let units: UnitEvidence[] = [];
   let authorityFailure: string | null = null;
+  // Where the person's approval stands while the directive naming its target
+  // is stale or still the question: the refusal says so (see authorityRemedy).
+  let standing: PlanStanding | null = null;
+  // The targets the current step builds, so a refusal names their exact brief.
+  let briefTargets: BriefTargets | null = null;
+  // The person's answer to the open Plan Approval question, when one is recorded.
+  let asked: ReturnType<typeof planApprovalAskState> = null;
+  // How to record the person's reply while they edit the plan files, once they replied.
+  let editingReply: string | null = null;
+  // What is wrong with the developer handoff itself, said only once the plan it
+  // hands over may be built: before that, the `brief` it would name refuses too.
+  let handoffDefect: HandoffDefect | null = null;
+  let rulesArriving: string | null = null;
+  // A parallel batch is out and this write is not one of the three the batch
+  // admits: the refusal stands with the fence on, and a lowered fence stands
+  // aside for it as for any other write of an approved plan.
+  let swarmBatchOut = false;
+  // Under Guard Policy off, the build step a compaction or a state sync set
+  // aside since it was issued, when the person's approval for it still stands:
+  // the last instruction on record, so its work goes on as it did before.
+  let setAside: ReturnType<typeof setAsideBuildUnderOff> = null;
+  // Why that step went out of date, for the row its pass leaves.
+  let setAsideWhy = "";
+  // Plain sentences: some hosts (Codex) show a hook's refusal to the person as
+  // it is written. A path or command the reason quotes stays on the one line.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: replacing them is the point
+  const oneLine = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
   const refuseProvenanceFailure = (reason: string): number => {
     recordHookDrop(projectDir, HOOK_NAME, reason);
-    process.stderr.write(`${JSON.stringify({
-      error: `Code Generation source provenance could not be committed. ${reason} Repair the source or runtime/audit write problem and retry; the plan-approval setting is unchanged.`,
-      code: "CODE_GENERATION_PROVENANCE_UNAVAILABLE",
-    })}\n`);
+    process.stderr.write(
+      `Code Generation source provenance could not be committed. ${oneLine(reason)} Repair the source or runtime/audit write problem and retry; the plan-approval setting is unchanged.\n`,
+    );
     return 2;
   };
-  const refuseExecutionIneligible = (reason: string): number => {
-    process.stderr.write(`${JSON.stringify({
-      error: `Code Generation cannot start: ${reason} The plan-approval setting is unchanged.`,
-      code: "CODE_GENERATION_EXECUTION_INELIGIBLE",
-    })}\n`);
+  // `lead` false: the reason is already a whole refusal that says what cannot happen.
+  // `settingNote` false: a question waiting on the person, where the setting is not in play.
+  const refuseExecutionIneligible = (reason: string, lead = true, settingNote = true): number => {
+    process.stderr.write(
+      `${lead ? "Code Generation cannot start: " : ""}${oneLine(reason).trim().replace(/\.*$/, ".")}${
+        settingNote ? " The plan-approval setting is unchanged." : ""
+      }\n`,
+    );
     return 2;
-  };
-  // Set when the source moved after the plan was approved under Guard Policy
-  // strict, whichever path found it (the dispatch evidence, the mutation
-  // evidence, or generation start): the refusal then carries a typed
-  // guard-recovery ask beside the prose, so the human answers it in one move
-  // instead of reading a wall.
-  let driftRefusal: GuardRefusal | null = null;
-  // ONE builder for the three places strict drift can surface in this hook:
-  // the dispatch evidence, the mutation evidence, and generation start. It
-  // consults the shared decision table rather than assuming, so one place
-  // decides what a changed input means. Best-effort: a failure leaves the
-  // prose refusal exactly as it was and records why.
-  const buildDriftRefusal = (unit: string | null, reason: string): GuardRefusal | null => {
-    try {
-      const stateContent = readFileSync(stateFilePath(projectDir), "utf-8");
-      const decision = decideGuard(
-        { family: "drift" },
-        authorityFor(projectDir, { hookInput: parsed, stateContent }),
-        resolveGuardPolicy(projectDir, stateContent).value,
-      );
-      if (decision !== "ask") return null;
-      return planSourceDriftRefusal({
-        stateContent,
-        unit,
-        userMessage: reason,
-        fenceSwitch: dispatchedActor || memoryStrictHoldsGuardPolicy(projectDir, stateContent)
-          ? "withhold" : "offer",
-      });
-    } catch (buildError) {
-      recordHookDrop(projectDir, HOOK_NAME, errorMessage(buildError));
-      return null;
-    }
   };
   let blockedMutation: {
     target: string;
     unit: string | null;
     opaqueShell: boolean;
     detail: string | null;
-    // The strict drift sentence when that is what retired the approval.
-    driftReason: string | null;
   } | null = null;
   try {
     const statePath = stateFilePath(projectDir);
@@ -1236,6 +2095,16 @@ export async function run(input: string): Promise<number> {
     const activeDirective = readActiveDirectiveMarker(projectDir, state);
     const durableStage = normalizeStageName(currentStage);
     const directiveStage = normalizeStageName(activeDirective?.stage ?? "");
+    setAside = activeDirective?.version === 2 && directiveStage === GUARDED_STAGE
+      ? setAsideBuildUnderOff(projectDir, activeDirective)
+      : null;
+    if (setAside !== null) {
+      setAsideWhy = activeDirectiveOutOfDateReason(activeDirective) ?? "the Code Generation step went out of date";
+    }
+    const issuance = activeDirective?.version === 2 && directiveStage === GUARDED_STAGE
+      ? codeGenerationIssuance(activeDirective) ?? setAside
+      : null;
+    if (issuance !== null) briefTargets = issuanceTargets(issuance);
     const dispatchPrompt = [toolInput.prompt, toolInput.description]
       .filter((value): value is string => typeof value === "string")
       .join("\n");
@@ -1250,10 +2119,25 @@ export async function run(input: string): Promise<number> {
     if (!codeGenerationRelevant) return 0;
     const knownMutationTool =
       toolName === "Bash" || WRITE_TOOLS.has(toolName);
+    // A call to one of the person's own MCP servers, as the harness adapter
+    // marks it outside the agent's input, runs like their other requests at any
+    // point of Code Generation: the host's own approval and their settings
+    // decide it. A marked write, shell or dispatch gets no such pass.
+    if (parsed.aidlc_external_tool === "mcp" && !knownMutationTool && !DISPATCH_TOOLS.has(toolName)) return 0;
     const mutation: MutationIntent = guardedDispatch
       ? { targets: [], opaqueShell: false, shellCommand: null }
       : knownMutationTool
-        ? await mutationIntent(projectDir, toolName, toolInput, cwd, state, activeDirective)
+        ? await mutationIntent(
+            projectDir, toolName, toolInput, cwd,
+            // Set by the adapter that ran the tool, outside the agent's input.
+            parsed.aidlc_shell === "powershell",
+            {
+              gateHeld: codeGenerationGateHeld(state),
+              marker: activeDirective,
+              jumpAdmitted: () =>
+                toolName === "Bash" && jumpIsPersonsMove(projectDir, cwd, toolInput.command, state ?? "", activeDirective),
+            },
+          )
         : {
             targets: [],
             opaqueShell: true,
@@ -1262,52 +2146,194 @@ export async function run(input: string): Promise<number> {
     if (!guardedDispatch && mutation.targets.length === 0 && !mutation.opaqueShell) {
       return 0;
     }
+    // What the plan never governs, at any point of Code Generation and under
+    // every Guard Policy: a command the lexer read whole that names no file it
+    // writes and is not AI-DLC's own (a read, a scan, a test run), and a write
+    // whose every target is outside the project. The build waits:
+    // the developer, the plan's files and the code, AI-DLC's records and
+    // AI-DLC's own commands, and a command whose writes cannot be seen.
+    if (
+      !guardedDispatch && knownMutationTool && mutation.readable !== false && !mutation.engineRefused &&
+      mutation.targets.every((candidate) => isOutsideProject(projectDir, candidate))
+    ) {
+      return 0;
+    }
+    // AI-DLC's own records are not the person's code: a file-tool or shell
+    // write whose every target is a stage's record output under aidlc/spaces
+    // (not the state, the intents index, an engine control, receipt or audit
+    // file; reached through no link) passes in every Plan Approval state. The
+    // engine owns what those files mean: a plan edited after its approval is
+    // asked about again by `next`, and an answer the agent writes has no
+    // receipt. One exception: while the person is editing the plan files
+    // themselves, the asked plans' own files are theirs, and a write to one is
+    // refused below with that sentence (personIsEditingPlanFile).
+    if (
+      !guardedDispatch && knownMutationTool && !mutation.opaqueShell && mutation.targets.length > 0 &&
+      mutation.targets.every((candidate) => isStageRecordOutput(projectDir, candidate)) &&
+      !(await personIsEditingPlanFile(projectDir, activeDirective, mutation.targets))
+    ) {
+      return 0;
+    }
+    // A file-tool write of the composer's proposal alone passes in every Plan
+    // Approval state, before the directive checks, and never starts
+    // generation. A shell write, or one that also names another file, is
+    // judged below.
+    if (
+      WRITE_TOOLS.has(toolName) &&
+      !mutation.opaqueShell &&
+      mutation.targets.length > 0 &&
+      mutation.targets.every((candidate) => isComposerProposalTarget(projectDir, candidate))
+    ) {
+      return 0;
+    }
+    // A file-tool write of a person's answer text, for the log to read with no
+    // shell on the way, or of a stage's learnings picks, for `learnings
+    // persist`, passes in every Plan Approval state too, and so does one of a
+    // person's request, for `next --request-file`.
+    if (
+      WRITE_TOOLS.has(toolName) &&
+      !mutation.opaqueShell &&
+      mutation.targets.length > 0 &&
+      mutation.targets.every((candidate) =>
+        isEngineTextTarget(projectDir, candidate) || isRequestTextTarget(projectDir, candidate)
+      )
+    ) {
+      return 0;
+    }
 
+    rulesArriving = codeGenerationRulesArrivingReason(activeDirective);
     if (
       activeDirective?.version !== 2 ||
       directiveStage !== GUARDED_STAGE
     ) {
-      authorityFailure =
-        "the current state has no matching v2 code-generation active directive";
+      authorityFailure = NO_CURRENT_DIRECTIVE;
+      verdict = { block: true, mentioned: [] };
+    } else if (rulesArriving !== null) {
+      // The plan may be approved, but the run-stage that says how to build has
+      // not reached the agent yet: nothing is built or dispatched before it.
       verdict = { block: true, mentioned: [] };
     } else {
       const recordDir = docsRoot(projectDir);
-      units = gatherApprovalEvidence(projectDir, knownUnits(projectDir, recordDir));
+      units = gatherApprovalEvidence(projectDir, knownUnits(projectDir, recordDir), setAside ?? undefined);
       if (guardedDispatch) {
         verdict = evaluatePlanApprovalDispatch(toolName, subagentType, dispatchPrompt, {
           currentStage: activeDirective.stage,
           units,
         });
-      } else if (mutation.swarmUnits) {
-        const selected = mutation.swarmUnits;
-        const foreign = selected.filter((unit) =>
-          activeDirective.kind !== "invoke-swarm" || !activeDirective.units?.includes(unit));
-        verdict = {
-          block: selected.length === 0 || foreign.length > 0 || selected.some((unit) => {
-            const evidence = units.find((entry) => entry.unit === unit);
-            return !approvalEvidenceIsCurrent(evidence) || evidence?.reason !== undefined;
-          }),
-          mentioned: selected,
-        };
-        if (!selected.length) {
-          authorityFailure = "swarm command has an ambiguous or foreign Unit/project selection";
-        } else if (foreign.length) {
-          authorityFailure = `swarm command names Units outside the emitted batch: ${foreign.join(", ")}`;
+        // A directive that names no target (a step gone stale, a question, a
+        // pause) carries no approval to a worker, so this is the same refusal
+        // a write gets, with the fresh `next` that issues the build again.
+        if (verdict.block && issuance === null) {
+          authorityFailure =
+            `the developer handoff cannot select one approval target from directive kind "${activeDirective.kind}"` +
+            outOfDateClause(activeDirective);
+          standing = planStanding(projectDir, activeDirective);
+        } else if (
+          verdict.handoff &&
+          briefTargets?.every((unit) => codeGenerationExecutionAllowed(projectDir, { unit }, undefined, setAside ?? undefined))
+        ) {
+          handoffDefect = verdict.handoff;
         }
-      } else if (activeDirective.kind !== "run-stage") {
+      } else if (
+        activeDirective.kind === "ask" &&
+        activeDirective.ask_type === GUARD_RECOVERY_ASK_TYPE
+      ) {
+        // The engine asked the person how to recover and waits for the answer.
+        // Its records passed above; source changes wait until the engine
+        // routes work again.
+        authorityFailure = ENGINE_QUESTION_OPEN;
+        verdict = { block: true, mentioned: [] };
+      } else if (
+        activeDirective.kind === "ask" &&
+        activeDirective.ask_type === PLAN_APPROVAL_ASK_TYPE
+      ) {
+        // The engine is asking the person to approve the plan. Nothing is
+        // built until they reply: an answer the agent writes has no receipt,
+        // and a plan changed under the question is asked about again by
+        // `next`. The records passed above; code waits.
+        // Only the build waits for the plan: the developer and the files the
+        // plan names. What else the person asks for runs now: a commit, an
+        // install, a test run, or a write to a file the plan does not name,
+        // under every Guard Policy.
+        if (knownMutationTool && !mutation.engineRefused) {
+          const planPaths = mutation.targets.length > 0 ? planApprovalPlanNamedPaths(projectDir) : null;
+          if (mutation.targets.every((candidate) => isPlanWaitSideWrite(projectDir, candidate, planPaths))) return 0;
+        }
+        authorityFailure = PLAN_APPROVAL_ASK_OPEN;
+        standing = planStanding(projectDir, activeDirective);
+        // Loaded only here: the question's own record, read the way its owner
+        // reads it, and kept off the path every other tool call takes.
+        try {
+          const { planApprovalAskState: askState, planApprovalEditingReplyStep } = await import(
+            "../tools/aidlc-plan-approval-ask.ts"
+          );
+          asked = askState(projectDir);
+          editingReply = asked === "editing" ? planApprovalEditingReplyStep(projectDir) : null;
+        } catch {
+          asked = null;
+        }
+        verdict = { block: true, mentioned: [] };
+      } else if (activeDirective.kind === "invoke-swarm") {
+        // A swarm batch plans in the main workspace, one record directory per
+        // listed Unit, before any worktree exists; each Unit's code is written
+        // by its worker inside the worktree `prepare` created and bound to it,
+        // judged as the worker's own hook judges it; its review is requested
+        // and recorded against that worktree, and the reviewer writes its open
+        // request's own file while the parent holds the dispatch record. The
+        // worker and the reviewer are subagents of this session, so this hook,
+        // with the parent as its project, is the one that sees their writes.
+        // A write seen anywhere else in the main checkout waits until the batch
+        // lands.
+        const listed = activeDirective.units ?? [];
+        if (
+          !mutation.opaqueShell && mutation.targets.length > 0 &&
+          preparedBoltWorktreeUnit(projectDir, mutation.targets, listed) !== null
+        ) return 0;
+        // A listed Unit's landing that clashed in the main checkout is finished
+        // there: the files git could not merge, or combined since, are the
+        // agent's to write, as the landing's own line says.
+        if (
+          !mutation.opaqueShell && mutation.targets.length > 0 &&
+          await landingClashFilesOnly(projectDir, mutation.targets, listed)
+        ) return 0;
+        // While every listed Unit's approved plan holds, a command whose writes
+        // cannot be seen runs, as a serial build's does once its plan is
+        // approved (below), whatever it is spelled as. What it is seen to write
+        // still lands only in one prepared worktree; whether the main checkout
+        // changed during the build is the landing's to say.
+        const seen = mutation.targets.filter((candidate) => !isOutsideProject(projectDir, candidate));
+        if (
+          mutation.opaqueShell && listed.length > 0 &&
+          (seen.length === 0 || preparedBoltWorktreeUnit(projectDir, seen, listed) !== null) &&
+          gatherUnitEvidence(projectDir, listed).every(approvalEvidenceIsCurrent)
+        ) return 0;
+        swarmBatchOut = true;
         authorityFailure =
-          `workspace mutation cannot select one approval target from directive kind "${activeDirective.kind}"`;
+          `workspace mutation cannot select one approval target from directive kind "${activeDirective.kind}"` +
+          outOfDateClause(activeDirective);
+        standing = planStanding(projectDir, activeDirective);
+        verdict = { block: true, mentioned: listed };
+        blockedMutation = {
+          target: mutation.targets[0] ?? (mutation.shellCommand ?? "").trim().slice(0, 160),
+          unit: null,
+          opaqueShell: mutation.targets.length === 0,
+          detail: null,
+        };
+      } else if (activeDirective.kind !== "run-stage" && setAside === null) {
+        authorityFailure =
+          `workspace mutation cannot select one approval target from directive kind "${activeDirective.kind}"` +
+          outOfDateClause(activeDirective);
+        standing = planStanding(projectDir, activeDirective);
         verdict = { block: true, mentioned: [] };
       } else {
-        const unit = activeDirective.unit?.trim() || null;
+        const unit = (setAside ?? activeDirective).unit?.trim() || null;
         const target: CodeGenerationTarget = { unit };
         const approvalDir = resolve(codeGenerationRecordDir(projectDir, unit));
         const outsideRecord = mutation.targets.find(
-          (candidate) =>
-            !isTrustedRecordTarget(projectDir, candidate, approvalDir),
+          (candidate) => !isTrustedRecordTarget(projectDir, candidate, approvalDir),
         );
         if (!outsideRecord && !mutation.opaqueShell) return 0;
-        const approval = evaluateCodeGenerationApproval(projectDir, target);
+        const approval = evaluateCodeGenerationApproval(projectDir, target, setAside ?? undefined);
         const evidence: UnitEvidence = {
           unit,
           planExists: approval.planExists,
@@ -1318,21 +2344,27 @@ export async function run(input: string): Promise<number> {
           receiptValid: approval.receiptValid,
           contractHash: approval.contractHash,
           ...(approval.ok ? {} : { reason: approval.reason }),
-          ...(approval.sourceDrift ? { sourceDrift: true as const } : {}),
         };
+        // While the plan is written and before the person has approved it,
+        // only the build waits too: a file the plan on disk does not name,
+        // written as the person asked, goes through (before any plan, only a
+        // document). Once they approved, every write waits on that approval.
+        if (
+          !evidence.approved && knownMutationTool && !mutation.opaqueShell && !mutation.engineRefused &&
+          mutation.targets.length > 0 &&
+          mutation.targets.every((candidate) =>
+            isPlanWaitSideWrite(projectDir, candidate, planApprovalPlanNamedPaths(projectDir, unit)))
+        ) return 0;
         verdict = {
           block: !approvalEvidenceIsCurrent(evidence),
           mentioned: [unit ?? `stage:${GUARDED_STAGE}`],
         };
         if (verdict.block) {
           blockedMutation = {
-            target:
-              outsideRecord ??
-              `shell command: ${(mutation.shellCommand ?? "").trim().slice(0, 160)}`,
+            target: outsideRecord ?? (mutation.shellCommand ?? "").trim().slice(0, 160),
             unit,
             opaqueShell: outsideRecord === undefined,
             detail: receiptDetail([evidence], verdict.mentioned),
-            driftReason: approval.sourceDrift ? approval.reason : null,
           };
         }
       }
@@ -1343,43 +2375,79 @@ export async function run(input: string): Promise<number> {
       `Plan Approval authority evaluation failed closed: ${errorMessage(e)}`;
     verdict = { block: true, mentioned: [] };
   }
+  // No refusal names a switch. `guard.plan-approval off` is plan approval off
+  // for the whole piece of work, which only the person ever proposes; an edited
+  // plan is asked about again by `next`, and the reason says so. The same words
+  // refuse with the fence on and, where a lowered fence still refuses, with it
+  // off; `detail` is then the evaluator's reason for the target it could not start.
+  // The last clause says what `next` does with the plan: with plan approval off
+  // for this work it starts the build without asking anyone, and a refusal that
+  // says the person will be asked is a wrong line the agent repeats to them. The
+  // setting is read only when refusing, off the path every other call takes; a
+  // setting that cannot be read keeps the asking wording, which is the stop's own.
+  let planApprovalOff = false;
+  if (verdict.block && !authorityFailure) {
+    try {
+      const { resolvePlanApprovalSetting } = await import("../tools/aidlc-guard-switch.ts");
+      planApprovalOff = resolvePlanApprovalSetting(projectDir, state).value === "off";
+    } catch {
+      planApprovalOff = false;
+    }
+  }
+  const refusalProse = (detail: string | null): string =>
+    authorityFailure
+      ? authorityBlockReason(authorityFailure, standing, asked, editingReply)
+      : blockedMutation
+      ? mutationBlockReason(
+          blockedMutation.unit,
+          blockedMutation.opaqueShell,
+          detail ?? blockedMutation.detail,
+          planApprovalOff,
+        )
+      : verdict.appendixInBrief
+      ? appendixBlockReason(verdict.mentioned)
+      : handoffDefect
+      ? handoffBlockReason(verdict.mentioned, handoffDefect, briefTargets)
+      : blockReason(verdict.mentioned, detail ?? receiptDetail(units, verdict.mentioned), briefTargets, planApprovalOff);
+
+  // The rules still arriving is about the delivery, not the plan, so it holds
+  // under every Guard Policy and is said on its own: a lowered fence has
+  // nothing to stand aside for, and no Plan Approval block is recorded.
+  if (rulesArriving !== null) {
+    process.stderr.write(`${rulesArriving}\n`);
+    return 2;
+  }
   if (!verdict.block) {
     // Under Change Control `relaxed`, generation start may accept source that
     // moved after approval: the ledger row is written there and the one human
     // line comes back to be printed on this hook's stdout.
     const changeNotices: string[] = [];
-    let driftUnit: string | null = null;
     try {
       if (guardedDispatch) {
         const targets = verdict.mentioned.map((mentioned) => ({
           unit: mentioned === `stage:${GUARDED_STAGE}` ? null : mentioned,
         }));
-        driftUnit = targets[0]?.unit ?? null;
-        changeNotices.push(...beginCodeGenerationBatch(projectDir, targets));
+        changeNotices.push(...beginCodeGenerationBatch(projectDir, targets, {}, setAside ?? undefined));
       } else if (blockedMutation === null) {
         const state = readFileSync(stateFilePath(projectDir), "utf-8");
         const marker = readActiveDirectiveMarker(projectDir, state);
         if (marker?.version === 2 && marker.kind === "run-stage") {
-          driftUnit = marker.unit?.trim() || null;
-          changeNotices.push(...beginCodeGeneration(projectDir, { unit: driftUnit }));
+          changeNotices.push(...beginCodeGeneration(projectDir, { unit: marker.unit?.trim() || null }));
+        } else if (setAside !== null) {
+          changeNotices.push(...beginCodeGeneration(projectDir, { unit: setAside.unit?.trim() || null }, {}, setAside));
         }
       }
     } catch (e) {
-      if (!(e instanceof PlanApprovalSourceDriftError)) {
-        return refuseProvenanceFailure(errorMessage(e));
-      }
-      authorityFailure =
-        `Code Generation could not start from its protected approval receipt: ${errorMessage(e)}` +
-        (e instanceof PlanApprovalSourceDriftError ? ` ${e.remedy}` : "");
-      verdict = { block: true, mentioned: verdict.mentioned };
-      if (e instanceof PlanApprovalSourceDriftError) {
-        // Strict drift is a question, not a wall: the refusal below prints the
-        // typed ask as its last line.
-        driftRefusal = buildDriftRefusal(driftUnit, authorityFailure);
-      }
+      // Source that moved after approval never stops the build (it is one
+      // notice line) unless it moved while the start was being published, so a
+      // start that throws is a provenance failure.
+      return refuseProvenanceFailure(errorMessage(e));
     }
     if (!verdict.block) {
       for (const notice of changeNotices) process.stdout.write(`${notice}\n`);
+    }
+    if (!verdict.block && setAside !== null) {
+      recordSetAsidePass(projectDir, parsed, setAside, `${guardedDispatch ? `dispatch of ${subagentType}` : toolName}; ${setAsideWhy}`);
     }
   }
   if (!verdict.block) return 0;
@@ -1389,7 +2457,6 @@ export async function run(input: string): Promise<number> {
   // own `guard.plan-approval off` switch. A human message, however recent, does
   // not lower it: see decideGuard in aidlc-lib.ts for why. Standing aside costs
   // one printed line and one audit row; the approval gate itself is untouched.
-  // Otherwise the refusal below carries the switch, so the way past is in hand.
   {
     let gate: ReturnType<typeof codeGenerationPlanApprovalFence> | null = null;
     try {
@@ -1403,63 +2470,80 @@ export async function run(input: string): Promise<number> {
       recordHookDrop(projectDir, HOOK_NAME, errorMessage(e));
     }
     if (gate?.decision === "stand-aside") {
-      if (authorityFailure) return refuseExecutionIneligible(authorityFailure);
-      if (verdict.mentioned.length === 0) {
-        return refuseExecutionIneligible("No valid execution target was identified. Run a fresh next and use the current worker brief.");
+      // A lowered fence lets changed content through after an approval; it never
+      // supplies a missing directive, target, or approval. Those refusals say
+      // what they say with the fence on, so each names the step that ends it.
+      if (authorityFailure && !swarmBatchOut) {
+        // The plan question is open: the same words as with the fence on.
+        const waiting = authorityFailure === PLAN_APPROVAL_ASK_OPEN;
+        return refuseExecutionIneligible(authorityRemedy(authorityFailure, standing, asked, editingReply), !waiting, !waiting);
       }
+      if (verdict.mentioned.length === 0) {
+        return refuseExecutionIneligible(refusalProse(null), false);
+      }
+      const issued = setAside ?? undefined;
       const selected = verdict.mentioned.map((mentioned) => {
         const target = { unit: mentioned === `stage:${GUARDED_STAGE}` ? null : mentioned };
-        return { target, approval: evaluateCodeGenerationApproval(projectDir, target) };
+        return { target, approval: evaluateCodeGenerationApproval(projectDir, target, issued) };
       });
       // Lowering this fence permits changed content after initial approval.
       // It does not supply missing approval, artifacts, target or attempt
       // authority. Validate the whole selection before publishing any start.
       for (const { target, approval } of selected) {
         if (approval.executionFailure) return refuseProvenanceFailure(approval.executionFailure);
-        if (!codeGenerationExecutionAllowed(projectDir, target, approval)) {
-          return refuseExecutionIneligible(approval.reason || "An approved, executable plan is required for every selected target.");
+        if (!codeGenerationExecutionAllowed(projectDir, target, approval, issued)) {
+          return refuseExecutionIneligible(refusalProse(approval.reason || null), false);
         }
       }
-      const detail = guardedDispatch
+      // A blocked path is written the way the write-audit hook writes one
+      // (forward slashes, upper-case drive), so the ledger reads the same on
+      // every platform. A shell command stays verbatim: its backslashes are text.
+      const called = guardedDispatch
         ? `dispatch of ${subagentType}`
-        : blockedMutation?.target ?? toolName;
-      const guardAuthority = gate.authority;
-      let recorded: boolean | undefined;
-      const recordContinuation = (): boolean => {
-        recorded ??= recordGuardStoodAside(projectDir, {
-          fence: "plan-approval",
-          authority: guardAuthority,
-          stage: GUARDED_STAGE,
-          tool: toolName,
-          details: detail,
-        });
-        return recorded;
-      };
+        : blockedMutation
+          ? blockedMutation.opaqueShell
+            ? blockedMutation.target
+            : normalizeDriveLetter(blockedMutation.target.replace(/\\/g, "/"))
+          : toolName;
+      const detail = setAside === null ? called : `${called}; ${setAsideWhy}`;
       // A lowered fence keeps its permission decision, but an existing genuine
       // approval still needs source provenance before execution. Reuse the
       // locked start transaction even when edited content made the verdict fail.
       // This hook emits its own stand-aside row below, so begin only reports drift.
-      if (!recordContinuation()) {
-        return refuseProvenanceFailure("The lowered-fence continuation could not be recorded in the audit ledger.");
-      }
       try {
         for (const notice of beginCodeGenerationBatch(
-          projectDir, selected.map(({ target }) => target), { recordContinuation: false },
+          projectDir, selected.map(({ target }) => target), { recordContinuation: false }, issued,
         )) {
           process.stdout.write(`${notice}\n`);
         }
       } catch (e) {
         return refuseProvenanceFailure(errorMessage(e));
       }
-      recordContinuation();
-      writeGuardStoodAside(guardStoodAsideLine("plan-approval", gate.source, detail));
+      // The row is written once the build has started (the start just held and
+      // released the same lock), so it never claims a pass that did not happen.
+      // It is this fence's account of what it let through, not approval
+      // evidence: a ledger that cannot take it never refuses the person's
+      // lowered fence. The line says it was not recorded, and the doctor lists it.
+      const recorded = recordGuardStoodAside(projectDir, {
+        fence: "plan-approval",
+        authority: gate.authority,
+        stage: GUARDED_STAGE,
+        tool: toolName,
+        details: detail,
+      });
+      if (!recorded) {
+        recordHookDrop(projectDir, HOOK_NAME, `GUARD_STOOD_ASIDE row not recorded (audit ledger busy or not writable): ${detail}`);
+      }
+      if (guardStandAsideSpeaks(gate)) {
+        writeGuardStoodAside(guardStoodAsideLine("plan-approval", gate.source, detail, recorded));
+      }
       return 0;
     }
   }
 
   // Audit the refusal so the run's record shows when the ordering bit.
   // Best-effort: an audit failure never changes the block decision. The lock
-  // acquisition is TIME-BOUNDED well below the standard 5s budget (5 x 50ms):
+  // acquisition deliberately keeps a short reporting budget (5 x 50ms):
   // the block decision is already made, and a dropped advisory row is
   // preferable to a slow block.
   try {
@@ -1495,54 +2579,7 @@ export async function run(input: string): Promise<number> {
     // Advisory emission only.
   }
 
-  // Strict drift found by the evidence paths (the evaluator does not throw
-  // there; it returns a failed approval whose reason is the drift sentence).
-  // The dispatch path leaves it on the evidence for the mentioned target, the
-  // mutation path on the blocked mutation. Either way the refusal is an ask.
-  if (driftRefusal === null) {
-    if (blockedMutation?.driftReason) {
-      driftRefusal = buildDriftRefusal(blockedMutation.unit, blockedMutation.driftReason);
-    } else {
-      const drifted = units.find(
-        (evidence) =>
-          evidence.sourceDrift === true &&
-          verdict.mentioned.includes(evidence.unit ?? `stage:${GUARDED_STAGE}`),
-      );
-      if (drifted !== undefined) {
-        driftRefusal = buildDriftRefusal(drifted.unit, drifted.reason ?? "");
-      }
-    }
-  }
-  const prose =
-    `${authorityFailure
-      ? authorityBlockReason(authorityFailure)
-      : blockedMutation
-      ? mutationBlockReason(
-          blockedMutation.target,
-          blockedMutation.unit,
-          blockedMutation.opaqueShell,
-          blockedMutation.detail,
-        )
-      : verdict.appendixInBrief
-      ? appendixBlockReason(verdict.mentioned)
-      : blockReason(verdict.mentioned, receiptDetail(units, verdict.mentioned))} ${
-      dispatchedActor ? "" : fenceSwitchSentence(projectDir, "plan-approval", state)
-    }`;
-  if (driftRefusal !== null) {
-    // Same prose first line, then the guard-recovery ask as the last line: the
-    // shape every harness skill renders as a question (the review-freeze hook
-    // uses the same one). The streak record behind it is what turns a repeated
-    // refusal into a terminal ask rather than an endless retry.
-    process.stderr.write(
-      `${guardRefusalOutput(
-        projectDir,
-        { ...driftRefusal, userMessage: prose },
-        PLAN_SOURCE_DRIFT_ATTEMPT,
-      )}\n`,
-    );
-    return 2;
-  }
-  process.stderr.write(`${prose}\n`);
+  process.stderr.write(`${refusalProse(null)}\n`);
   return 2; // harness PreToolUse reject contract: exit 2 + stderr blocks
 }
 

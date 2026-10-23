@@ -28,3 +28,23 @@ test('list returns a copy, so callers cannot change the conversation', () => {
   c.list().push({ role: 'user', text: 'sneaky' });
   assert.equal(c.list().length, 1);
 });
+
+test('AC1: clear removes every message and leaves only the welcome message', () => {
+  const c = createConversation();
+  c.add('user', 'What are the tool tiers?');
+  c.add('assistant', 'Four tiers.');
+  assert.equal(c.count(), 2);
+  c.clear();
+  assert.equal(c.list().length, 1);
+  assert.equal(c.list()[0].text, WELCOME);
+  assert.equal(c.list()[0].welcome, true);
+  assert.equal(c.count(), 0);
+});
+
+test('AC3: a cleared conversation counts zero exchanged messages, so the button is disabled', () => {
+  const c = createConversation();
+  c.add('user', 'Who approves a gate?');
+  c.add('assistant', 'A person.');
+  c.clear();
+  assert.equal(c.count(), 0);
+});

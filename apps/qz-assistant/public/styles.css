@@ -123,8 +123,17 @@ button:disabled {
 }
 
 .options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-top: 10px;
   color: var(--muted);
+}
+
+button.clear {
+  background: var(--card);
+  color: var(--brand);
 }
 
 .side {

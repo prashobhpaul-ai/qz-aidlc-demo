@@ -1,0 +1,11 @@
+[
+  {
+    "question": "When the employee clicks \"Clear conversation\", should it clear right away or ask them to confirm first?",
+    "options": [
+      "Clear right away, no confirmation (fastest; nothing is saved anywhere so there is little to lose)",
+      "Ask to confirm first, only when there are messages to lose",
+      "Always ask to confirm, even on an empty conversation"
+    ],
+    "why": "The story's open question (owner: Delivery manager) leaves this behaviour undecided and it changes AC1."
+  }
+]

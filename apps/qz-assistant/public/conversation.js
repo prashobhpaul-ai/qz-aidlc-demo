@@ -18,5 +18,9 @@ export function createConversation(welcome = WELCOME) {
     count() {
       return messages.filter((m) => !m.welcome).length;
     },
+    // Remove every message and show only the welcome message again.
+    clear() {
+      messages = [{ role: 'assistant', text: welcome, welcome: true }];
+    },
   };
 }

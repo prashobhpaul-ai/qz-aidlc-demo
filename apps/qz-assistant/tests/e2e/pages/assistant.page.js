@@ -12,7 +12,6 @@ class AssistantPage {
     this.input = page.locator('#question');
     this.askButton = page.locator('#ask');
     this.speakToggle = page.locator('#speak');
-    this.clearButton = page.locator('#clear');
   }
 
   // Replace the browser's speech engine with a recorder, so tests can see what was spoken and stopped.
@@ -50,10 +49,6 @@ class AssistantPage {
 
   async readAnswersAloud(on = true) {
     if (on) await this.speakToggle.check(); else await this.speakToggle.uncheck();
-  }
-
-  async clearConversation() {
-    await this.clearButton.click();
   }
 
   messageCount() { return this.messages.count(); }

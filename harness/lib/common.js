@@ -115,11 +115,24 @@ function say(s = '') { process.stdout.write(`${s}\n`); }
 class HarnessError extends Error {}
 function fail(msg) { throw new HarnessError(msg); }
 
+// Display width in a monospace chat: emoji count as two columns, joiners and variation selectors as none.
+function dw(s) {
+  let w = 0;
+  for (const ch of String(s)) {
+    const cp = ch.codePointAt(0);
+    if (cp === 0xFE0F || cp === 0x200D) continue;
+    w += cp >= 0x1F000 || (cp >= 0x2600 && cp <= 0x27BF) || (cp >= 0x2B00 && cp <= 0x2BFF) ? 2 : 1;
+  }
+  return w;
+}
+const padEnd = (s, n) => s + ' '.repeat(Math.max(0, n - dw(s)));
+const padStart = (s, n) => ' '.repeat(Math.max(0, n - dw(s))) + s;
+
 function table(rows, headers) {
   const all = [headers, ...rows].map((r) => r.map((c) => String(c ?? '')));
-  const w = headers.map((_, i) => Math.max(...all.map((r) => r[i].length)));
+  const w = headers.map((_, i) => Math.max(...all.map((r) => dw(r[i]))));
   const numeric = headers.map((_, i) => all.slice(1).length > 0 && all.slice(1).every((r) => /^[~\d.,%+\-]*$/.test(r[i]) && r[i] !== ''));
-  const line = (r) => r.map((c, i) => (numeric[i] ? c.padStart(w[i]) : c.padEnd(w[i]))).join('  ').trimEnd();
+  const line = (r) => r.map((c, i) => (numeric[i] ? padStart(c, w[i]) : padEnd(c, w[i]))).join('  ').trimEnd();
   return [line(all[0]), w.map((n) => '-'.repeat(n)).join('  '), ...all.slice(1).map(line)].join('\n');
 }
 
@@ -130,5 +143,5 @@ module.exports = {
   now, sha256, rel, abs, ensureDir, readText, writeText, readJson, writeJson, appendJsonl, readJsonl, exists, withLock,
   run, git, whoAmI, loadEnvFile, config,
   runDir, resultsDir, state, setState, loadRun, saveRun, activeRun, event, handoff, handoffs,
-  say, fail, HarnessError, table, fmtInt,
+  say, fail, HarnessError, table, fmtInt, dw,
 };

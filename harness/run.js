@@ -44,8 +44,9 @@ async function start() {
   const key = String(args[1] || '').toUpperCase();
   if (!/^[A-Z][A-Z0-9]+-\d+$/.test(key)) c.fail('Usage: node harness/run.js start <JIRA-KEY>, for example AID-5');
   const cur = c.activeRun();
-  if (cur && cur.status === 'running' && cur.key !== key) c.fail(`${cur.key} is still running (${cur.runId}). Finish it, or reset the demo (a person runs demo/reset.js).`);
+  if (cur && cur.status === 'running' && cur.key !== key) c.fail(`${cur.key} is still running (${cur.runId}). Finish it, or type RESET DEMO.`);
   if (cur && cur.status === 'running' && cur.key === key) { say(`${key} is already running as ${cur.runId}.\n`); return status(); }
+  say(`${report.BANNER}\n`);
 
   const wi = workitems.load(key);
   let issue = null;
@@ -152,14 +153,14 @@ function waitAtGate(run, gate) {
   if (gate === 'G1') {
     const acs = testing.criteria(run.runId);
     const answers = clarify.summary(run.runId);
-    say('Gate 1: plan approval. This is a human checkpoint: the agent that wrote the plan cannot approve it.');
+    say(`${report.stageIcon('G1')}GATE 1 · PLAN APPROVAL · waiting for you. The agent that wrote the plan cannot approve it.`);
     say(`Requirements: results/${run.runId}/requirements.md`);
     acs.forEach((a) => say(`  ${a.id}: ${a.text}`));
     if (answers.length) { say('Decided by the person:'); answers.forEach((a) => say(`  Q${a.n}: ${a.question} -> ${a.answer}`)); }
     say('\nA person types APPROVE G1 in the chat to continue, or REJECT G1 <what to change> to send it back.');
     return;
   }
-  say(`Gate 2: merge approval. Pull request #${run.pr ? run.pr.number : '?'}: ${run.pr ? run.pr.url : '(none)'}`);
+  say(`${report.stageIcon('G2')}GATE 2 · MERGE APPROVAL · waiting for you. Pull request #${run.pr ? run.pr.number : '?'}: ${run.pr ? run.pr.url : '(none)'}`);
   say('A person reviews the pull request and types APPROVE G2 in the chat. The harness then posts the reviewer agent\'s note and the approval on the pull request, and a person merges on GitHub.');
 }
 
@@ -202,14 +203,24 @@ async function handOut(run, stageId, extra = {}) {
 function printHandout(run, active, again) {
   const st = stagesLib.byId(active.id);
   const t = tokens.load(run.runId).stages[active.id] || {};
-  say(`${again ? 'Still with the agent: ' : ''}${st.title} (${st.phase}) · attempt ${active.attempt}`);
-  say(`Hand this to: ${active.agent} · model ${active.model}, chosen by the router for a tier ${run.tier} story.`);
+  const inline = (c.config('model-routing.json').dispatch || 'inline') === 'inline';
+  say(`${again ? 'Still open: ' : ''}${report.stageIcon(active.id)}${st.title} (${st.phase}) · attempt ${active.attempt}`);
+  say(`Stage owner: ${active.agent} · the router chose ${active.model} for a tier ${run.tier} story.`);
   if (run.rework && run.rework.stage === active.id) say(`Sent back at the gate by ${run.rework.by}: "${run.rework.reason}". That reason is at the top of the brief.`);
   if (t.packedContext) say(`Context packed into the brief: ~${c.fmtInt(t.packedContext)} tokens (the whole repository would be ~${c.fmtInt(t.fullContext)}).`);
   say('');
-  say(`DELEGATE NOW: invoke the sub-agent ${active.agent} with exactly this task: "Read your brief at ${active.brief} and follow it."`);
-  say(`When it replies DONE, run: node harness/run.js done ${active.id}`);
-  say('If it replies QUESTIONS PENDING, run: node harness/run.js question, and show the person the question exactly as printed.');
+  if (inline) {
+    say(`${report.agentIcon(active.agent)}DO THIS STAGE NOW AS ${active.agent}. (Kiro IDE cannot hand work to custom sub-agents yet, so the stage is done in this chat, under ${active.agent}'s rules; the guard holds the write scope.)`);
+    say(`  1. Read .kiro/agents/${active.agent}.md (its rules apply to you for this stage) and your brief at ${active.brief}.`);
+    say('  2. Do exactly what the brief says. Write only the files it lists; the guard refuses anything else.');
+    say('  3. If the brief says to ask the person, write the questions file, run node harness/run.js ask <file>, show the question exactly as printed and stop.');
+    say(`  4. When the work is finished, run: node harness/run.js done ${active.id}`);
+    say('Do not ask the person how to proceed. Start now.');
+  } else {
+    say(`DELEGATE NOW: invoke the sub-agent ${active.agent} with exactly this task: "Read your brief at ${active.brief} and follow it."`);
+    say(`When it replies DONE, run: node harness/run.js done ${active.id}`);
+    say('If it replies QUESTIONS PENDING, run: node harness/run.js question, and show the person the question exactly as printed.');
+  }
 }
 
 // ---------------------------------------------------------------- done
@@ -670,6 +681,7 @@ async function preflight() {
 }
 
 function tour() {
+  say(`${report.BANNER}\n`);
   say(c.readText('harness/tour.txt'));
 }
 
@@ -693,5 +705,9 @@ const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: t
   if (!fn) { say(`Unknown command "${args[0]}".\n`); help(); process.exitCode = 1; return; }
   try { await fn(); } catch (e) {
     if (e instanceof c.HarnessError) { say(`STOP: ${e.message}`); process.exitCode = 1; } else { say(`ERROR: ${e.stack || e}`); process.exitCode = 2; }
+  }
+  // The status card after every step of a story, so the chat always shows where the run is.
+  if (['start', 'next', 'done', 'ask', 'question', 'answers'].includes(args[0])) {
+    try { const r = c.activeRun(); if (r) say(`\n${report.card(r)}`); } catch { /* the card is a convenience */ }
   }
 })();

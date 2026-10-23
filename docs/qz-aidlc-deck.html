@@ -1,0 +1,305 @@
+<title>Governed AI-DLC Deck</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one 16:9 stage scaled to fit, three slides, a notes drawer with the talk script under each. */
+:root{
+  --bg:#f6f4ef; --paper:#ffffff; --ink:#1b2430; --ink-2:#4a5565; --line:#d9d4c8;
+  --accent:#c8641a; --accent-soft:#f7e3d2; --agent:#2d6a9f; --agent-soft:#dbe8f4; --script:#5d7a3a; --script-soft:#e3ecd6; --person:#8a3f8f; --person-soft:#efdff1; --bad:#b4332d;
+  --display:"Sora",system-ui,sans-serif; --body:"IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12171f; --paper:#1a2129; --ink:#eef1f5; --ink-2:#aab4c2; --line:#2e3845;
+  --accent:#e8893a; --accent-soft:#3a2615; --agent:#6fa8dc; --agent-soft:#1f3242; --script:#9bbf6a; --script-soft:#25331b; --person:#c98ccd; --person-soft:#3a2440; --bad:#e2655f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12171f; --paper:#1a2129; --ink:#eef1f5; --ink-2:#aab4c2; --line:#2e3845;
+  --accent:#e8893a; --accent-soft:#3a2615; --agent:#6fa8dc; --agent-soft:#1f3242; --script:#9bbf6a; --script-soft:#25331b; --person:#c98ccd; --person-soft:#3a2440; --bad:#e2655f; color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);margin:0;display:flex;flex-direction:column;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:12px;box-sizing:border-box;gap:10px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{font-family:var(--display);font-weight:700;letter-spacing:.02em;font-size:14px;display:flex;align-items:center;gap:10px}
+.brand .qz{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:7px;background:var(--ink);color:var(--bg);font-size:12px;letter-spacing:0}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:500 13px var(--body);color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:var(--ink-2)} button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.count{font:500 13px var(--mono);color:var(--ink-2);min-width:4ch;text-align:center}
+.stagewrap{flex:1;min-height:0;display:grid;place-items:center}
+.stage{width:min(100%,calc((100vh - 170px) * 16 / 9));aspect-ratio:16/9;max-width:100%;position:relative;background:var(--paper);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 20px 50px -30px rgba(0,0,0,.35)}
+.slide{position:absolute;inset:0;padding:4.2% 4.6%;box-sizing:border-box;display:none;flex-direction:column;gap:2.2%;container-type:size}
+.slide.on{display:flex}
+.eyebrow{font:500 .62em var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h1,h2{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.1}
+h2{font-size:2.3em;font-weight:600}
+.sub{color:var(--ink-2);font-size:.95em;max-width:62ch;margin:0}
+.slide{font-size:clamp(9px,1.55cqw,18px)}
+.foot{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;font-size:.68em;color:var(--ink-2);flex-wrap:wrap}
+.legend{display:flex;gap:14px;flex-wrap:wrap}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:.75em;height:.75em;border-radius:50%;display:inline-block}
+.dot.a{background:var(--agent)} .dot.s{background:var(--script)} .dot.p{background:var(--person)}
+svg{width:100%;height:auto;display:block;overflow:visible}
+svg text{font-family:var(--body);fill:var(--ink)}
+svg .mono{font-family:var(--mono)}
+.notes{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:12px 16px;max-height:30vh;overflow:auto;font-size:14px;line-height:1.5}
+.notes[hidden]{display:none}
+.notes h3{font:600 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:0 0 6px}
+.notes p{margin:0 0 8px;max-width:80ch}
+.notes .cue{font:500 12px var(--mono);color:var(--ink-2)}
+/* ---- slide 1: pipeline ---- */
+.pipe .node{opacity:.35;transition:opacity .3s}
+.pipe .node.lit{opacity:1}
+.pipe .gate rect{stroke-dasharray:4 3}
+.pipe .runner{offset-rotate:0deg}
+/* ---- slide 2: three mechanisms ---- */
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3%;flex:1;min-height:0}
+.col{border:1px solid var(--line);border-radius:12px;padding:4% 5%;display:flex;flex-direction:column;gap:6%;min-width:0;background:var(--bg)}
+.col h3{font:600 1em var(--display);margin:0}
+.col p{margin:0;font-size:.78em;color:var(--ink-2);line-height:1.4}
+.col .art{flex:1;min-height:0;display:grid;place-items:center}
+.col .tag{font:500 .62em var(--mono);letter-spacing:.1em;text-transform:uppercase}
+/* ---- slide 3: bars ---- */
+.bars{flex:1;min-height:0;display:grid;grid-template-columns:1.3fr 1fr;gap:4%}
+.bar{transform-origin:left center}
+.kpi{display:grid;gap:4%;align-content:start}
+.kpi div{border-left:3px solid var(--accent);padding:2% 0 2% 5%}
+.kpi b{display:block;font:600 1.5em var(--display);letter-spacing:-.01em}
+.kpi span{font-size:.78em;color:var(--ink-2)}
+.pill{font:500 .62em var(--mono);padding:.25em .6em;border-radius:999px;border:1px solid var(--line);color:var(--ink-2)}
+@media (max-width:640px){.cols{grid-template-columns:1fr;overflow:auto}.bars{grid-template-columns:1fr}.stage{width:100%}h2{font-size:1.9em}}
+/* animations run only when the slide is shown and motion is allowed */
+@media (prefers-reduced-motion:reduce){.anim *{animation:none!important;transition:none!important}.pipe .node{opacity:1}}
+@keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes pop{0%{transform:scale(.6);opacity:0}60%{transform:scale(1.08);opacity:1}100%{transform:scale(1)}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes dash{to{stroke-dashoffset:0}}
+@keyframes slidein{from{transform:translateX(-30%);opacity:0}to{transform:translateX(0);opacity:1}}
+@keyframes bounce{0%{transform:translateX(0)}70%{transform:translateX(0)}85%{transform:translateX(-18px)}100%{transform:translateX(-18px);opacity:.9}}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+</style>
+
+<div class="top">
+  <div class="brand"><span class="qz">QZ</span>QualiZeal · Governed AI-DLC</div>
+  <div class="ctl">
+    <button id="prev" type="button" aria-label="Previous slide">←</button>
+    <span class="count" id="count">1 / 3</span>
+    <button id="next" type="button" aria-label="Next slide">→</button>
+    <button id="replay" type="button">Replay animation</button>
+    <button id="notesBtn" type="button" aria-pressed="false">Speaker notes</button>
+  </div>
+</div>
+
+<div class="stagewrap"><div class="stage" id="stage">
+
+<!-- ===================== SLIDE 1 ===================== -->
+<section class="slide on anim" id="s1" aria-label="Slide 1">
+  <div class="eyebrow">01 · From a Jira story to a merged pull request</div>
+  <h2>AWS AI-DLC does the method. Our harness decides who may do what.</h2>
+  <p class="sub">One story, start to merge. Scripts do every stage that does not need a model. Agents do four. A person decides at every gate, and the merge is a person on GitHub.</p>
+  <svg class="pipe" viewBox="0 0 1000 300" aria-label="Pipeline animation">
+    <defs>
+      <path id="track" d="M40 150 H960"/>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--line)"/></marker>
+    </defs>
+    <!-- phase bands -->
+    <g font-size="12" class="mono" fill="var(--ink-2)">
+      <rect x="20" y="40" width="330" height="220" rx="12" fill="var(--bg)" stroke="var(--line)"/>
+      <text x="36" y="62" fill="var(--ink-2)">INCEPTION</text>
+      <rect x="360" y="40" width="470" height="220" rx="12" fill="var(--bg)" stroke="var(--line)"/>
+      <text x="376" y="62" fill="var(--ink-2)">CONSTRUCTION</text>
+      <rect x="840" y="40" width="140" height="220" rx="12" fill="var(--bg)" stroke="var(--line)"/>
+      <text x="856" y="62" fill="var(--ink-2)">RELEASE</text>
+    </g>
+    <line x1="40" y1="150" x2="960" y2="150" stroke="var(--line)" stroke-width="3" marker-end="url(#arr)"/>
+    <!-- nodes: x positions along the track -->
+    <g id="nodes" font-size="11" text-anchor="middle">
+      <g class="node" data-t="0"><circle cx="70" cy="150" r="16" fill="var(--script-soft)" stroke="var(--script)" stroke-width="2"/><text x="70" y="154" font-size="12">✓</text><text x="70" y="192">Ready?</text><text x="70" y="206" font-size="9" fill="var(--ink-2)">script</text></g>
+      <g class="node" data-t="1"><circle cx="150" cy="150" r="16" fill="var(--script-soft)" stroke="var(--script)" stroke-width="2"/><text x="150" y="154" font-size="12">S</text><text x="150" y="192">Size &amp; route</text><text x="150" y="206" font-size="9" fill="var(--ink-2)">script · tier S</text></g>
+      <g class="node" data-t="2"><circle cx="235" cy="150" r="16" fill="var(--agent-soft)" stroke="var(--agent)" stroke-width="2"/><text x="235" y="154" font-size="12">A</text><text x="235" y="192">Analyst</text><text x="235" y="206" font-size="9" fill="var(--ink-2)">small model · asks</text></g>
+      <g class="node gate" data-t="3"><rect x="298" y="130" width="40" height="40" rx="8" fill="var(--person-soft)" stroke="var(--person)" stroke-width="2"/><text x="318" y="155" font-size="12">G1</text><text x="318" y="110">APPROVE G1</text><text x="318" y="96" font-size="9" fill="var(--ink-2)">a person</text></g>
+      <g class="node" data-t="4"><circle cx="400" cy="150" r="16" fill="var(--script-soft)" stroke="var(--script)" stroke-width="2"/><text x="400" y="154" font-size="12">T</text><text x="400" y="192">Test design</text><text x="400" y="206" font-size="9" fill="var(--ink-2)">script</text></g>
+      <g class="node" data-t="5"><circle cx="480" cy="150" r="16" fill="var(--agent-soft)" stroke="var(--agent)" stroke-width="2"/><text x="480" y="154" font-size="12">D</text><text x="480" y="192">Developer</text><text x="480" y="206" font-size="9" fill="var(--ink-2)">medium model</text></g>
+      <g class="node" data-t="6"><circle cx="560" cy="150" r="16" fill="var(--script-soft)" stroke="var(--script)" stroke-width="2"/><text x="560" y="154" font-size="12">7</text><text x="560" y="192">Checks &amp; tests</text><text x="560" y="206" font-size="9" fill="var(--ink-2)">scripts · browser</text></g>
+      <g class="node" data-t="7"><circle cx="640" cy="150" r="16" fill="var(--agent-soft)" stroke="var(--agent)" stroke-width="2"/><text x="640" y="154" font-size="12">R</text><text x="640" y="192">Reviewer</text><text x="640" y="206" font-size="9" fill="var(--ink-2)">small model · writes PR</text></g>
+      <g class="node" data-t="8"><circle cx="720" cy="150" r="16" fill="var(--script-soft)" stroke="var(--script)" stroke-width="2"/><text x="720" y="154" font-size="12">✓</text><text x="720" y="192">Compliance 7/7</text><text x="720" y="206" font-size="9" fill="var(--ink-2)">script · opens PR</text></g>
+      <g class="node gate" data-t="9"><rect x="780" y="130" width="40" height="40" rx="8" fill="var(--person-soft)" stroke="var(--person)" stroke-width="2"/><text x="800" y="155" font-size="12">G2</text><text x="800" y="110">APPROVE G2</text><text x="800" y="96" font-size="9" fill="var(--ink-2)">a person</text></g>
+      <g class="node gate" data-t="10"><rect x="850" y="130" width="40" height="40" rx="8" fill="var(--person-soft)" stroke="var(--person)" stroke-width="2"/><text x="870" y="155" font-size="11">⇄</text><text x="870" y="192">Merge</text><text x="870" y="206" font-size="9" fill="var(--ink-2)">a person, on GitHub</text></g>
+      <g class="node" data-t="11"><circle cx="935" cy="150" r="16" fill="var(--script-soft)" stroke="var(--script)" stroke-width="2"/><text x="935" y="154" font-size="12">v1</text><text x="935" y="192">Release</text><text x="935" y="206" font-size="9" fill="var(--ink-2)">tag · Jira Done</text></g>
+    </g>
+    <!-- the story token travelling the track -->
+    <g id="runner" class="runner"><circle r="9" fill="var(--accent)"/><text y="-16" font-size="10" text-anchor="middle" class="mono" fill="var(--accent)">AID-5</text></g>
+    <text id="runnerNote" x="500" y="248" font-size="12" text-anchor="middle" fill="var(--ink-2)"></text>
+  </svg>
+  <div class="foot">
+    <div class="legend"><span><i class="dot s"></i>script, 0 tokens</span><span><i class="dot a"></i>custom agent, model sized to the story</span><span><i class="dot p"></i>a person decides</span></div>
+    <div>Jira moves To Do → In Progress → In Review → Done on its own</div>
+  </div>
+</section>
+
+<!-- ===================== SLIDE 2 ===================== -->
+<section class="slide anim" id="s2" aria-label="Slide 2">
+  <div class="eyebrow">02 · Enterprise-ready: governance, observability, security</div>
+  <h2>Every agent action is checked before it runs, recorded after, and decided by a person where it matters.</h2>
+  <div class="cols">
+    <div class="col">
+      <span class="tag" style="color:var(--bad)">Security · the guard</span>
+      <h3>An agent asks to push to main</h3>
+      <div class="art">
+        <svg viewBox="0 0 300 150" aria-label="Guard refusing a push">
+          <rect x="190" y="30" width="90" height="90" rx="12" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="235" y="70" text-anchor="middle" font-size="12" font-weight="600">guard</text>
+          <text x="235" y="88" text-anchor="middle" font-size="10" class="mono" fill="var(--ink-2)">policy.json</text>
+          <g id="cmd" style="animation:bounce 2.4s ease-out .3s both">
+            <rect x="10" y="60" width="150" height="30" rx="6" fill="var(--bg)" stroke="var(--line)"/>
+            <text x="20" y="80" font-size="11" class="mono">git push origin main</text>
+          </g>
+          <g style="animation:pop .5s ease-out 2.4s both;transform-origin:85px 125px">
+            <text x="85" y="128" text-anchor="middle" font-size="11" class="mono" fill="var(--bad)" font-weight="600">REFUSED · SH-GIT-PUSH</text>
+          </g>
+        </svg>
+      </div>
+      <p>A hook runs before every write, command and hand-off. Pushing, merging, approving, reading secrets, changing the harness: refused with the rule name, logged, never executed.</p>
+    </div>
+    <div class="col">
+      <span class="tag" style="color:var(--script)">Observability · the record</span>
+      <h3>A hash-chained audit log</h3>
+      <div class="art">
+        <svg viewBox="0 0 300 150" aria-label="Audit chain forming">
+          <g id="chain">
+            <g style="animation:pop .4s ease-out .2s both"><rect x="10" y="55" width="60" height="40" rx="6" fill="var(--script-soft)" stroke="var(--script)"/><text x="40" y="79" text-anchor="middle" font-size="10" class="mono">start</text></g>
+            <path d="M70 75 H90" stroke="var(--script)" stroke-width="2" stroke-dasharray="20" stroke-dashoffset="20" style="animation:dash .3s linear .7s both"/>
+            <g style="animation:pop .4s ease-out 1s both"><rect x="90" y="55" width="60" height="40" rx="6" fill="var(--script-soft)" stroke="var(--script)"/><text x="120" y="79" text-anchor="middle" font-size="10" class="mono">asked</text></g>
+            <path d="M150 75 H170" stroke="var(--script)" stroke-width="2" stroke-dasharray="20" stroke-dashoffset="20" style="animation:dash .3s linear 1.5s both"/>
+            <g style="animation:pop .4s ease-out 1.8s both"><rect x="170" y="55" width="60" height="40" rx="6" fill="var(--person-soft)" stroke="var(--person)"/><text x="200" y="79" text-anchor="middle" font-size="10" class="mono">G1 ✓</text></g>
+            <path d="M230 75 H250" stroke="var(--script)" stroke-width="2" stroke-dasharray="20" stroke-dashoffset="20" style="animation:dash .3s linear 2.3s both"/>
+            <g style="animation:pop .4s ease-out 2.6s both"><rect x="250" y="55" width="45" height="40" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="272" y="79" text-anchor="middle" font-size="10" class="mono">PR</text></g>
+            <text x="150" y="125" text-anchor="middle" font-size="10" fill="var(--ink-2)" style="animation:fade .5s ease-out 3s both">each record carries the hash of the one before</text>
+          </g>
+        </svg>
+      </div>
+      <p>Timeline, hand-off ledger, token meter and seven compliance checks. Nothing reaches a pull request without them, and the pull request carries the evidence.</p>
+    </div>
+    <div class="col">
+      <span class="tag" style="color:var(--person)">Governance · human gates</span>
+      <h3>Only a person can approve</h3>
+      <div class="art">
+        <svg viewBox="0 0 300 150" aria-label="Human gate">
+          <rect x="20" y="20" width="260" height="34" rx="6" fill="var(--bg)" stroke="var(--line)"/>
+          <text x="32" y="42" font-size="11" class="mono" fill="var(--ink-2)">agent:</text>
+          <text x="82" y="42" font-size="11" class="mono" style="animation:fade .4s ease-out .3s both">APPROVE G1</text>
+          <text x="200" y="42" font-size="10" class="mono" fill="var(--bad)" font-weight="600" style="animation:pop .4s ease-out 1.1s both;transform-origin:230px 40px">ignored</text>
+          <rect x="20" y="70" width="260" height="34" rx="6" fill="var(--person-soft)" stroke="var(--person)"/>
+          <text x="32" y="92" font-size="11" class="mono" fill="var(--ink-2)">person:</text>
+          <text x="92" y="92" font-size="11" class="mono" style="animation:fade .4s ease-out 1.8s both">APPROVE G1</text>
+          <text x="200" y="92" font-size="10" class="mono" fill="var(--person)" font-weight="600" style="animation:pop .4s ease-out 2.6s both;transform-origin:230px 90px">recorded</text>
+          <text x="150" y="132" text-anchor="middle" font-size="10" fill="var(--ink-2)" style="animation:fade .5s ease-out 3.1s both">from the person's own message, by name, with the time</text>
+        </svg>
+      </div>
+      <p>Gates come from the person's keyboard, through a hook agents cannot fire. The requester cannot approve, the writer never reviews, and the merge happens on GitHub.</p>
+    </div>
+  </div>
+  <div class="foot"><div>Four hooks · seven custom agents · five plugins · one policy file</div><div>AWS AI-DLC files unchanged, proven by hash on every run</div></div>
+</section>
+
+<!-- ===================== SLIDE 3 ===================== -->
+<section class="slide anim" id="s3" aria-label="Slide 3">
+  <div class="eyebrow">03 · Model selection and tokens</div>
+  <h2>The smallest model that can do each stage, only the context it needs, and scripts for the rest.</h2>
+  <div class="bars">
+    <svg viewBox="0 0 560 230" aria-label="Tokens: baseline versus governed run">
+      <g font-size="12">
+        <text x="0" y="22" font-weight="600">No harness</text>
+        <text x="0" y="38" font-size="10" fill="var(--ink-2)">largest model, whole repository as context, every AWS stage</text>
+        <rect class="bar" x="0" y="48" width="520" height="26" rx="5" fill="var(--line)" style="animation:grow 1.2s cubic-bezier(.2,.8,.2,1) .2s both"/>
+        <text x="528" y="66" font-size="11" class="mono" style="animation:fade .4s ease-out 1.3s both">~233k</text>
+        <text x="0" y="112" font-weight="600">Governed run</text>
+        <text x="0" y="128" font-size="10" fill="var(--ink-2)">sized per stage, packed briefs, 8 of 14 stages as scripts</text>
+        <rect class="bar" x="0" y="138" width="50" height="26" rx="5" fill="var(--accent)" style="animation:grow 1s cubic-bezier(.2,.8,.2,1) 1.4s both"/>
+        <text x="58" y="156" font-size="11" class="mono" fill="var(--accent)" font-weight="600" style="animation:fade .4s ease-out 2.2s both">~22k · 96% lower cost</text>
+        <!-- levers -->
+        <g style="animation:fade .6s ease-out 2.6s both">
+          <text x="0" y="196" font-size="10" fill="var(--ink-2)">Where the saving comes from</text>
+          <rect x="0" y="204" width="150" height="12" rx="3" fill="var(--script)"/><text x="4" y="213" font-size="8" fill="#fff">scripts, not models · 29%</text>
+          <rect x="152" y="204" width="95" height="12" rx="3" fill="var(--agent)"/><text x="156" y="213" font-size="8" fill="#fff">packed context · 18%</text>
+          <rect x="249" y="204" width="42" height="12" rx="3" fill="var(--person)"/><text x="253" y="213" font-size="8" fill="#fff">sized · 8%</text>
+          <rect x="293" y="204" width="227" height="12" rx="3" fill="var(--ink-2)"/><text x="297" y="213" font-size="8" fill="#fff">AWS stages skipped by AWS's own conditions · 44%</text>
+        </g>
+      </g>
+    </svg>
+    <div class="kpi">
+      <div style="animation:slidein .5s ease-out .4s both"><b>0 tokens</b><span>for a story that is not ready, and for 8 of the 14 stages</span></div>
+      <div style="animation:slidein .5s ease-out .9s both"><b>Haiku · Sonnet · Opus</b><span>a script picks the tier and the model per stage; the choice is recorded and priced</span></div>
+      <div style="animation:slidein .5s ease-out 1.4s both"><b>Per stage, per phase, total</b><span>reported in the chat, on the pull request and on the Jira story</span></div>
+      <div style="animation:slidein .5s ease-out 1.9s both"><b>Measured, then estimated</b><span>every brief, file and reply is measured; tokens are estimated at 3.8 characters each; Kiro credits are recorded alongside</span></div>
+    </div>
+  </div>
+  <div class="foot"><div>Figures from a rehearsal run of AID-5, a tier S story. The baseline is a model of an unguided run, shown so it can be challenged.</div><span class="pill">estimates, not a bill</span></div>
+</section>
+
+</div></div>
+
+<div class="notes" id="notes" hidden>
+  <h3 id="notesTitle">Speaker notes · slide 1</h3>
+  <div id="notesBody"></div>
+</div>
+
+<script>
+(function(){
+  const slides=[...document.querySelectorAll('.slide')];
+  const notes={
+    1:[['cue','Click Replay when you start talking. The story token leaves the Jira card and moves along the pipeline; it pauses at each person.'],
+       ['p','What you are looking at is one story going from Jira to a merged pull request. The method is AWS AI-DLC, exactly as AWS publishes it: Inception, Construction, and the gates in between. What we add is the control around it.'],
+       ['p','Watch the colours. Green stages are scripts: readiness, sizing, test design, checks, compliance, release. They spend nothing. Blue stages are our custom agents, and a script chose the model for each one based on the size of the story. Purple is a person: the plan is approved by a person, the pull request is approved by a person, and the merge is a click on GitHub.'],
+       ['cue','When the token stops at G1: "It stops here because the agent that wrote the plan is not allowed to approve it."'],
+       ['p','The first thing the harness does is refuse a story that is not ready, before any agent starts. That is the cheapest token we save. Jira moves on its own: To Do, In Progress, In Review, Done.']],
+    2:[['cue','Let the three animations play. Point at each column as it finishes.'],
+       ['p','Three things make this safe to put in front of an enterprise. First, security: every write, command and hand-off goes through a guard before it runs. Here an agent tries to push to main. The guard refuses it, names the rule, and writes the refusal to the log. The command never executes.'],
+       ['p','Second, observability: every decision, hand-off, answer and gate is a record in a hash-chained audit log. Each record carries the hash of the one before it, so nothing can be removed or reordered without breaking the chain. Seven compliance checks read that evidence before a pull request can exist, and the pull request carries the evidence table.'],
+       ['p','Third, governance: approvals only come from the person at the keyboard. An agent typing APPROVE is ignored. The person typing it is recorded by name and time. The requester cannot approve, the agent that wrote the code never reviews it, and the merge is a person on GitHub.'],
+       ['cue','If asked "what if Kiro changes?": the guard fails closed; it refuses what it cannot read.']],
+    3:[['cue','Let the bars grow before you speak the numbers.'],
+       ['p','This is what the control costs, and what it saves. The grey bar is the same story with no harness: every stage on the largest model, the whole repository in context for each agent, and every AWS stage run. The orange bar is our governed run.'],
+       ['p','The saving comes from four places. Scripts instead of models for eight of the fourteen stages. Packed briefs instead of the whole repository. The smallest capable model per stage. And AWS stages that AWS\'s own conditions say to skip for a change this size.'],
+       ['p','Two honest notes. These are estimates: the harness measures every text it hands an agent and divides by 3.8 characters per token; the bill is Kiro credits, and we record those alongside. And the baseline is a model of an unguided run, not a measurement of one. We show the assumptions so a client can challenge them.'],
+       ['cue','Close: "From a Jira story to a merged pull request: AWS\'s method, our control, and a person at every decision that matters. We will build this around your tools."']]
+  };
+  let i=0;
+  const count=document.getElementById('count'), notesEl=document.getElementById('notes'), body=document.getElementById('notesBody'), title=document.getElementById('notesTitle');
+  function renderNotes(){title.textContent='Speaker notes · slide '+(i+1);body.innerHTML='';for(const [k,t] of notes[i+1]){const el=document.createElement('p');if(k==='cue'){el.className='cue';el.textContent='▸ '+t}else el.textContent=t;body.appendChild(el)}}
+  function restart(el){const c=el.cloneNode(true);el.replaceWith(c);return c}
+  function show(n){i=(n+slides.length)%slides.length;slides.forEach((s,k)=>s.classList.toggle('on',k===i));count.textContent=(i+1)+' / '+slides.length;renderNotes();replay()}
+  function replay(){
+    const s=slides[i]=restart(slides[i]);
+    if(i===0)runPipeline(s);
+  }
+  // Slide 1: move the story token node to node, lighting each, pausing at gates.
+  function runPipeline(s){
+    const nodes=[...s.querySelectorAll('.node')], runner=s.querySelector('#runner'), note=s.querySelector('#runnerNote');
+    const xs=[70,150,235,318,400,480,560,640,720,800,870,935];
+    const say={0:'Definition of Ready: 6 of 6. A vague story is refused here, at zero cost.',2:'One question at a time, multiple choice, never assume.',3:'Paused: a person types APPROVE G1.',5:'Writes only where the brief allows; the guard holds the scope.',6:'7 checks, then tests in a real browser.',8:'Compliance 7 of 7, then the pull request opens.',9:'Paused: a person types APPROVE G2.',10:'Paused: a person merges on GitHub.',11:'Tag, Jira Done, token report on the pull request.'};
+    const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let k=0; nodes.forEach(n=>n.classList.remove('lit'));
+    if(reduce){nodes.forEach(n=>n.classList.add('lit'));runner.setAttribute('transform','translate(935 150)');note.textContent='';return}
+    runner.setAttribute('transform','translate(40 150)');
+    const timer=setInterval(()=>{
+      if(!document.body.contains(runner)){clearInterval(timer);return}
+      if(k>=xs.length){clearInterval(timer);return}
+      nodes[k].classList.add('lit');
+      runner.style.transition='transform .55s cubic-bezier(.3,.8,.3,1)';
+      runner.setAttribute('transform','translate('+xs[k]+' 150)');
+      note.textContent=say[k]||'';
+      k++;
+    }, 900);
+    s._timer=timer;
+  }
+  document.getElementById('prev').onclick=()=>show(i-1);
+  document.getElementById('next').onclick=()=>show(i+1);
+  document.getElementById('replay').onclick=replay;
+  const nb=document.getElementById('notesBtn');
+  nb.onclick=()=>{const on=notesEl.hidden;notesEl.hidden=!on;nb.setAttribute('aria-pressed',String(on));try{localStorage.setItem('qz-notes',on?'1':'0')}catch(e){}};
+  try{if(localStorage.getItem('qz-notes')==='1'){notesEl.hidden=false;nb.setAttribute('aria-pressed','true')}}catch(e){}
+  document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key===' ')show(i+1);else if(e.key==='ArrowLeft')show(i-1);else if(e.key==='r')replay();else if(e.key==='n')nb.click()});
+  const h=location.hash.replace('#','');const start={s1:0,s2:1,s3:2}[h];show(start==null?0:start);
+})();
+</script>

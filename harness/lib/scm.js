@@ -130,7 +130,7 @@ async function pr(cfg, number) {
 
 // After a person merged on GitHub: local main follows GitHub main exactly (fast-forward only).
 function syncMain(cfg, base = 'main') {
-  const f = authGit(cfg, ['fetch', cfg.remote, `+refs/heads/${base}:refs/remotes/github/${base}`]);
+  const f = authGit(cfg, ['fetch', '--no-tags', cfg.remote, `+refs/heads/${base}:refs/remotes/github/${base}`]);
   if (!f.ok) c.fail(`fetch of ${base} from ${cfg.repo} failed: ${f.err}`);
   const co = git(['checkout', base]);
   if (!co.ok) c.fail(`checkout ${base} failed: ${co.err}`);
@@ -194,7 +194,8 @@ async function publishMain(cfg) {
   if (br.ok && br.data.commit.sha === local) return `main on GitHub matches this folder (${local.slice(0, 7)}).`;
   let note = '';
   if (br.ok) {
-    const f = authGit(cfg, ['fetch', '--tags', cfg.remote, '+refs/heads/main:refs/remotes/github/main']);
+    // Branch only: the release tags already exist on both sides, and git refuses to re-fetch an existing tag.
+    const f = authGit(cfg, ['fetch', '--no-tags', cfg.remote, '+refs/heads/main:refs/remotes/github/main']);
     if (!f.ok) c.fail(`fetch of main from ${cfg.repo} failed: ${f.err}`);
     const remote = br.data.commit.sha;
     if (git(['merge-base', '--is-ancestor', local, remote]).ok) return `main brought up to GitHub main (${syncMain(cfg, 'main')}).`;

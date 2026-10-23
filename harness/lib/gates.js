@@ -44,7 +44,7 @@ async function approve(run, gate, by, via = 'Kiro chat') {
   const notes = [];
   try { await tracker.comment(run.key, `${gate === 'G1' ? 'Gate 1 (plan approval)' : 'Gate 2 (merge approval)'} approved by ${by} in ${via}. Run ${run.runId}.`); } catch (e) { notes.push(`Jira comment not posted: ${e.message}`); }
   if (gate === 'G2') notes.push(...(await postApprovalOnPR(run, by)));
-  const lines = [`HUMAN APPROVAL RECORDED: ${gate} approved by ${by} at ${new Date().toLocaleTimeString()}.`];
+  const lines = [`${c.config('display.json').icons !== false ? '🛡️ ' : ''}HUMAN APPROVAL RECORDED: ${gate} approved by ${by} at ${new Date().toLocaleTimeString()}.`];
   if (gate === 'G1') lines.push('Next: the Construction phase. Run node harness/run.js next (test design, then the build is handed to the developer agent).');
   if (gate === 'G2') lines.push(`The pull request is approved in Kiro. A person now merges it on GitHub${run.pr ? `: ${run.pr.url}` : ''}. Then run node harness/run.js next (release and close).`);
   return { ok: true, message: [...lines, ...notes].join('\n') };

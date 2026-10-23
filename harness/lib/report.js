@@ -27,6 +27,59 @@ function planText(run) {
   return lines.join('\n');
 }
 
+// ---------- the look in the Kiro chat: icons, a QZ banner and a status card (plain text, no markdown) ----------
+const STAGE_ICON = { intake: '📥', route: '🧭', requirements: '📝', design: '📐', G1: '🛡️', 'test-design': '🧪', build: '🔨', checks: '✅', 'test-scripts': '🧾', 'test-finish': '🤖', 'test-run': '🏃', review: '🔍', compliance: '📋', G2: '🛡️', release: '🚀' };
+const AGENT_ICON = { 'qz-conductor': '🎼', 'qz-analyst': '🔎', 'qz-architect': '📐', 'qz-developer': '💻', 'qz-developer-pro': '💻', 'qz-automation': '🤖', 'qz-reviewer': '🧐' };
+const iconsOn = () => c.config('display.json').icons !== false;
+const icon = (map, k) => (iconsOn() && map[k] ? `${map[k]} ` : '');
+const stageIcon = (id) => icon(STAGE_ICON, id);
+const agentIcon = (id) => icon(AGENT_ICON, id);
+
+const BANNER = [
+  '  ▄▀▀▄  ▀▀▀█   QualiZeal AI-DLC',
+  '  █  █   ▄▀    AWS AI-DLC method · QualiZeal harness in control',
+  '  ▀▄▄▀▄ █▄▄▄   governance · observability · security',
+].join('\n');
+
+function elapsed(run) {
+  const ms = Math.max(0, new Date(run.finishedAt || Date.now()) - new Date(run.createdAt || Date.now()));
+  const t = Math.floor(ms / 1000); const h = Math.floor(t / 3600); const m = Math.floor((t % 3600) / 60); const sec = t % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+
+function progress(run) {
+  const all = run.plan.stages;
+  const done = all.filter((s) => ['done', 'skipped'].includes(run.stageStatus[s.id])).length;
+  const slots = 14; const filled = Math.round((done / all.length) * slots);
+  return { done, total: all.length, pct: Math.round((done / all.length) * 100), bar: '▰'.repeat(filled) + '▱'.repeat(slots - filled) };
+}
+
+// The status card printed after every step: story, stage, who, time, tokens, progress, and what is waiting.
+function card(run) {
+  const ic = iconsOn();
+  const q = clarify.open(run.runId);
+  const a = run.activeStage;
+  const next = run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id]));
+  let stage;
+  if (a) stage = `${stageIcon(a.id)}${stagesLib.byId(a.id).title} · ${stagesLib.byId(a.id).phase} · ${agentIcon(a.agent)}${a.agent}`;
+  else if (next && next.mode === 'human') stage = `${stageIcon(next.id)}${next.title} · waiting for you (type APPROVE ${next.id})`;
+  else if (next) stage = `${stageIcon(next.id)}${next.title} · ${next.phase} · next`;
+  else stage = `${ic ? '🏁 ' : ''}Run complete${run.release ? ` · released ${run.release.version}` : ''}`;
+  const t = tokens.report(run);
+  const p = progress(run);
+  const k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
+  const lines = [
+    `━━ QZ AI-DLC ━━ ${run.key} · ${run.summary} · tier ${run.tier}`,
+    `${ic ? '📍 ' : ''}Stage   ${stage}`,
+    `${ic ? '⏱️ ' : ''}Time    ${elapsed(run)} since start`,
+    `${ic ? '🔢 ' : ''}Tokens  ~${k(t.total.tokens)} estimated · baseline ~${k(t.baseline.tokens)}`,
+    `${ic ? '📊 ' : ''}Done    ${p.bar} ${p.pct}% · ${p.done} of ${p.total} stages`,
+  ];
+  if (q) lines.push(`${ic ? '❓ ' : ''}Waiting question ${q.n} of ${clarify.asked(run.runId)} for you`);
+  if (run.pr) lines.push(`${ic ? '🔗 ' : ''}PR      #${run.pr.number} ${run.pr.url}`);
+  return lines.join('\n');
+}
+
 function statusLine(run) {
   const q = clarify.open(run.runId);
   const next = run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id]));
@@ -37,12 +90,12 @@ function statusLine(run) {
 function statusText(run) {
   const rows = run.plan.stages.map((s) => {
     const st = run.stageStatus[s.id] || 'pending';
-    const mark = st === 'done' ? 'done' : st === 'failed' ? 'FAILED' : run.activeStage && run.activeStage.id === s.id ? 'with agent' : st;
-    return [s.phase, s.title, s.mode === 'model' ? `${s.agent} · ${short(s.model)}` : s.mode === 'human' ? 'person' : 'script', mark];
+    const mark = st === 'done' ? '✓ done' : st === 'failed' ? '✗ FAILED' : run.activeStage && run.activeStage.id === s.id ? '▶ working' : st === 'skipped' ? '– skipped' : '○ pending';
+    return [s.phase, `${stageIcon(s.id)}${s.title}`, s.mode === 'model' ? `${agentIcon(s.agent)}${s.agent} · ${short(s.model)}` : s.mode === 'human' ? 'person' : 'script', mark];
   });
   const t = tokens.report(run);
   return [
-    statusLine(run), '',
+    card(run), '',
     c.table(rows, ['Phase', 'Stage', 'Who', 'Status']), '',
     `Branch ${run.branch} · Jira ${run.key} ${run.jiraStatus || ''}${run.pr ? ` · PR #${run.pr.number} ${run.pr.url}` : ''}`,
     `Tokens so far: ~${c.fmtInt(t.total.tokens)} estimated on agent stages (baseline ~${c.fmtInt(t.baseline.tokens)}). Details: node harness/run.js tokens`,
@@ -72,6 +125,7 @@ function tokensText(run) {
   return [
     `Token report · ${run.key} · tier ${run.tier}`,
     `Estimated from what the harness measured (characters / ${t.charsPerToken} per token). Kiro bills in credits: record them with node harness/run.js credits <stage> <n>.`,
+    ...((c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ['Dispatch: inline. Kiro IDE 1.0.x cannot hand work to custom sub-agents, so each agent stage ran in the conductor\'s chat, on the chat\'s model. The Model column is the router\'s choice; the cost index prices that route.'] : []),
     '',
     c.table(rows, ['Phase', 'Stage', 'Mode', 'Agent', 'Model', 'In', 'Out', 'Cost idx', 'Credits', 'Note']),
     '',
@@ -106,7 +160,7 @@ function tokensMarkdown(run) {
     ...(t.total.projectedStages ? [`- Includes ~${c.fmtInt(t.total.projected)} projected for ${t.total.projectedStages} stage(s) done by a prepared fallback (what the agent would have read and written, not model spend).`] : []),
     `- Levers: ${run.plan.stages.filter((s) => s.mode === 'command').length} stages run as scripts (0 tokens), models sized per stage, context packed per stage, ${t.skippedAws} AWS stages skipped or folded for a tier ${run.tier} change.`,
     '',
-    `<sub>Token counts are estimates from measured text (characters / ${t.charsPerToken}); Kiro bills in credits${t.total.credits ? ` (${t.total.credits} recorded)` : ''}.</sub>`,
+    `<sub>Token counts are estimates from measured text (characters / ${t.charsPerToken}); Kiro bills in credits${t.total.credits ? ` (${t.total.credits} recorded)` : ''}.${(c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ' Agent stages ran inline in the Kiro chat (Kiro IDE cannot dispatch custom sub-agents yet); the Model column is the router\'s choice.' : ''}</sub>`,
   ].join('\n');
 }
 
@@ -148,4 +202,4 @@ function runSummaryMarkdown(run, rel) {
   ].join('\n');
 }
 
-module.exports = { planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };
+module.exports = { card, BANNER, stageIcon, agentIcon, planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };

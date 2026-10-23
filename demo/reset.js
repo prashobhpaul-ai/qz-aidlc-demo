@@ -14,8 +14,25 @@ const scm = require('../harness/lib/scm');
 const tracker = require('../harness/lib/tracker');
 const audit = require('../harness/lib/audit');
 
+// Files a person changed outside the app and the run's results (for example new harness files copied in) are kept:
+// read before the reset, written back after it, and committed by the next PREP DEMO.
+function keepChanges() {
+  const out = scm.git(['status', '--porcelain', '-uall']).out.split('\n').filter(Boolean);
+  // Each line is "XY path"; the first line can arrive with its leading space trimmed, so strip the status by pattern.
+  const files = out.map((l) => l.replace(/^[ MADRCUT?!]{1,2}\s+/, '').replace(/^"|"$/g, '')).map((p) => (p.includes(' -> ') ? p.split(' -> ')[1] : p))
+    .filter((p) => !p.startsWith('apps/qz-assistant/') && !p.startsWith('results/') && !p.startsWith('observability/'));
+  const saved = [];
+  for (const p of files) { try { if (fs.statSync(c.abs(p)).isFile()) saved.push({ p, data: fs.readFileSync(c.abs(p)) }); } catch { /* deleted */ } }
+  return saved;
+}
+function restore(saved) {
+  for (const { p, data } of saved) { c.ensureDir(path.dirname(c.abs(p))); fs.writeFileSync(c.abs(p), data); }
+  return saved.length;
+}
+
 (async () => {
   const lines = [];
+  const kept = keepChanges();
   const run = c.activeRun();
   let merged = false;
   if (run) {
@@ -57,6 +74,7 @@ const audit = require('../harness/lib/audit');
       }
     } catch (e) { lines.push(`GitHub main: ${e.message}`); }
   }
+  if (restore(kept)) lines.push(`Kept ${kept.length} changed file(s) outside the app (they are committed by PREP DEMO).`);
   c.setState({ activeRun: null });
   for (const key of ['AID-5', 'AID-6']) {
     try {

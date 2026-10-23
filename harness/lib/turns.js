@@ -24,8 +24,8 @@ function rules() {
     'QualiZeal harness rules for this chat:',
     '- Stories run through node harness/run.js (start, next, done). The harness, not an agent, branches, commits, opens pull requests and moves Jira.',
     '- Only the person passes a gate (APPROVE G1 / APPROVE G2) or answers a question. Never type those for them, never run gate or answer commands.',
-    '- When an agent replies QUESTIONS PENDING, run node harness/run.js question and show the person the question word for word, then wait.',
-    '- When the harness prints DELEGATE NOW, invoke that exact sub-agent with that exact task.',
+    '- When a question is asked through the harness, show the person the question word for word, then wait for their reply.',
+    '- When the harness prints DO THIS STAGE NOW AS <agent>, do that stage at once under that agent\'s rules and the brief, then run node harness/run.js done <stage>. Never ask the person whether to start.',
     '- PREP DEMO and RESET DEMO are typed by the person and run by the harness hook; never run demo/reset.js yourself.',
   ].join('\n');
 }
@@ -59,7 +59,7 @@ async function onPrompt(payload) {
   const rj = prompt.match(/^\s*reject\s+(g1|g2)\b[\s:,-]*(.*)$/i);
   if (ap) {
     const r = await gates.approve(run, ap[1].toUpperCase(), by, 'Kiro chat');
-    out.push(r.message, r.ok ? 'Tell the person in one line that the approval is recorded, then continue as the message says.' : 'Tell the person why it was refused. Do not try to approve it yourself.');
+    out.push(r.message, report.card(c.activeRun() || run), r.ok ? 'Show the person the approval line and the status card above, then continue as the message says.' : 'Tell the person why it was refused. Do not try to approve it yourself.');
     return out.join('\n\n');
   }
   if (rj) {
@@ -77,9 +77,10 @@ async function onPrompt(payload) {
     c.event(run.runId, 'question.answered', { n: r.answered.n, answer: r.answered.answer.key || 'typed', by });
     audit.append('question.answered', { run: run.runId, n: r.answered.n, by, key: r.answered.answer.key });
     const a = r.answered.answer;
-    out.push(`ANSWER RECORDED for question ${r.answered.n}: ${a.key ? `(${a.key}) ${a.text}` : `"${a.text}"`} — from ${by}.`);
+    out.push(`◉ ANSWER RECORDED for question ${r.answered.n}: ${a.key ? `${a.key}) ${a.text}` : `"${a.text}" (own answer)`} · from ${by}.`);
     if (r.next) out.push(`Show the person the next question exactly as written below, then wait for their reply:\n\n${clarify.render(r.next, r.total)}`);
-    else out.push('All questions are answered. Run node harness/run.js next: it hands the stage back to its agent with the answers.');
+    else out.push('All questions are answered. Run node harness/run.js next now: it hands the stage back with the answers.');
+    out.push(report.card(c.activeRun() || run));
     return out.join('\n\n');
   }
   out.push(report.statusLine(run));

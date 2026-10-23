@@ -69,7 +69,7 @@ Every line should end `ok` and the last line should say `Ready.` If it says hook
 2. Start a new chat and choose the **qz-conductor** agent.
 3. Browser: tab 1 the Jira board (if you use real Jira), tab 2 `https://github.com/prashobh-ai/qz-aidlc-demo/pulls`.
 
-During the take, the only thing you do outside Kiro is **merge the pull request on GitHub**. The scene-by-scene lines are in [docs/DEMO-RUN-SHEET.md](docs/DEMO-RUN-SHEET.md).
+During the take, the only thing you do outside Kiro is **merge the pull request on GitHub**. Every line to paste, what to wait for and what to say is in [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md). Follow it as written; it has a rescue line for every step.
 
 ## What you type in Kiro chat
 
@@ -89,6 +89,7 @@ Only a person can type these, and the harness takes them only from your own mess
 
 - **Token counts are estimates.** Kiro does not give token counts to scripts. The harness measures every text it hands an agent or sees an agent produce and divides by 3.8 characters per token. The billed figure is Kiro credits: read them off the chat and record them with `credits <stage> <n>`. The "cost index" compares routes using list prices; it is not a bill. See [docs/MODEL-SELECTION-AND-TOKENS.md](docs/MODEL-SELECTION-AND-TOKENS.md).
 - **Prepared fallbacks.** If a live agent overruns on a call, `node demo/fallback.js <stage>` applies a prepared output for AID-5. It is recorded as a fallback and its tokens are shown as projected, never as model work. The prepared outputs assume you answer (a) to each question.
+- **Agent stages run inline in this Kiro version.** Kiro IDE 1.0.x cannot hand work to custom sub-agents (Kiro issues #11333 and #11150). The conductor therefore does each agent stage in the chat, under that agent's instructions and file limits, on the chat's model. The router's choice of model is recorded and priced, but it is not yet what runs. Set `"dispatch": "subagent"` in `governance/model-routing.json` once Kiro fixes this.
 - **One story at a time**, on one machine. The harness is a demo-grade engine. It is not a multi-user service.
 - **Kiro hook behaviour** is that of Kiro 1.x (hooks in `.kiro/hooks/*.json`, payload on stdin, exit 2 refuses a tool call). If a Kiro update changes that, the guard fails closed: it refuses writes, commands and hand-offs it cannot read.
 - **One GitHub account.** The harness opens the pull request with `prashobh-ai`, and you merge with the same account. In Kiro the two parties are distinct: agents commit as `qualizeal-harness`, and you pass the gates by name. On GitHub, though, there is no second reviewer: GitHub does not let an account approve its own pull request, so the approval is Gate 2 in Kiro. The release records this. In production, give the harness its own bot account and set `QZ_GITHUB_SINGLE_ACCOUNT=false`; the release then refuses a merge by the account that opened the pull request.
@@ -99,4 +100,5 @@ Only a person can type these, and the harness takes them only from your own mess
 - [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): the stage engine, the agents and when each is triggered, the hooks and plugins, clarifying questions, gates, Jira and GitHub
 - [docs/MODEL-SELECTION-AND-TOKENS.md](docs/MODEL-SELECTION-AND-TOKENS.md): how the router picks a model, what is measured, the report and its levers
 - [docs/GOVERNANCE-AND-SAFETY.md](docs/GOVERNANCE-AND-SAFETY.md): tiers, the guard, separation of duties, audit chain, compliance, integrity
-- [docs/DEMO-RUN-SHEET.md](docs/DEMO-RUN-SHEET.md): the recording, scene by scene
+- [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md): the demo, step by step, for anyone to run by copy and paste
+- [docs/DECK-SCRIPT.md](docs/DECK-SCRIPT.md): the 3-slide leadership deck and what to say on each slide

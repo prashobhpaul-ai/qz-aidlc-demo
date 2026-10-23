@@ -50,12 +50,17 @@ function enqueue(runId, stage, agent, list) {
   });
 }
 
+// The question card the person sees in the Kiro chat: one question, options laid out like radio buttons, and an
+// "Other" line for their own words. Plain text, so it looks the same wherever the conductor shows it.
 function render(q, total) {
-  const lines = [`Question ${q.n} of ${Math.max(total, q.n)} (max ${MAX}) · ${q.stage} · asked by ${q.agent}`, '', q.question];
-  if (q.why) lines.push(`(Why I'm asking: ${q.why})`);
+  const icons = c.config('display.json').icons !== false;
+  const keys = q.options.map((o) => o.key);
+  const lines = [`${icons ? '❓ ' : ''}Question ${q.n} of ${Math.max(total, q.n)} · ${q.stage.charAt(0).toUpperCase() + q.stage.slice(1)} · asked by ${q.agent}`, '', `   ${q.question}`];
+  if (q.why) lines.push(`   Why I'm asking: ${q.why}`);
   lines.push('');
-  for (const o of q.options) lines.push(`  ${o.key}) ${o.text}`);
-  lines.push('', `Reply with ${q.options.map((o) => o.key).join(', ')}, or type your own answer.`);
+  for (const o of q.options) lines.push(`   ◯ ${o.key})  ${o.text}`);
+  lines.push('   ✎ Other: type your own answer');
+  lines.push('', `Reply with ${keys.slice(0, -1).join(', ')} or ${keys[keys.length - 1]}, or type your own answer. (At most ${MAX} questions per run.)`);
   return lines.join('\n');
 }
 

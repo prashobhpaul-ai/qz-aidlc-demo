@@ -41,7 +41,7 @@ function run(r) {
 
   const writers = r.plan.stages.filter((s) => ['build', 'test-finish'].includes(s.id)).map((s) => s.agent);
   const reviewer = (r.plan.stages.find((s) => s.id === 'review') || {}).agent;
-  add('separation of duties', !!reviewer && !writers.includes(reviewer) && !!g1 && g1.approvedBy !== r.requester, `written by ${[...new Set(writers)].join(', ')}, reviewed by ${reviewer}, approved by ${g1 ? g1.approvedBy : '-'} (requester: ${r.requester})`);
+  add('separation of duties', !!reviewer && !writers.includes(reviewer) && !!g1 && g1.approvedBy !== r.requester, `written by ${[...new Set(writers)].join(', ')}, reviewed by ${reviewer}, approved by ${g1 ? g1.approvedBy : '-'} (requester: ${r.requester})${(c.config('model-routing.json').dispatch || 'inline') === 'inline' ? '; stage owners ran inline in one Kiro chat' : ''}`);
 
   const ok = out.every((x) => x.ok);
   c.writeJson(path.join(c.runDir(r.runId), 'compliance.json'), { at: c.now(), ok, checks: out });

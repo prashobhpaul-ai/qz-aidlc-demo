@@ -1,0 +1,177 @@
+diff --git a/apps/qz-assistant/public/app.js b/apps/qz-assistant/public/app.js
+index c76c662..dba4ba6 100644
+--- a/apps/qz-assistant/public/app.js
++++ b/apps/qz-assistant/public/app.js
+@@ -6,6 +6,7 @@ const list = document.getElementById('messages');
+ const form = document.getElementById('ask-form');
+ const input = document.getElementById('question');
+ const mic = document.getElementById('mic');
++const clear = document.getElementById('clear');
+ const speakToggle = document.getElementById('speak');
+ 
+ function render() {
+@@ -24,6 +25,7 @@ function render() {
+     }),
+   );
+   list.scrollTop = list.scrollHeight;
++  clear.disabled = conversation.count() === 0;
+ }
+ 
+ async function ask(question) {
+@@ -50,6 +52,12 @@ mic.addEventListener('click', () => {
+   if (!started) mic.title = 'Speech input is not available in this browser';
+ });
+ 
++clear.addEventListener('click', () => {
++  stopSpeaking();
++  conversation.clear();
++  render();
++});
++
+ for (const b of document.querySelectorAll('.suggestion')) b.addEventListener('click', () => ask(b.textContent));
+ 
+ render();
+diff --git a/apps/qz-assistant/public/conversation.js b/apps/qz-assistant/public/conversation.js
+index c41dcd2..f564767 100644
+--- a/apps/qz-assistant/public/conversation.js
++++ b/apps/qz-assistant/public/conversation.js
+@@ -18,5 +18,9 @@ export function createConversation(welcome = WELCOME) {
+     count() {
+       return messages.filter((m) => !m.welcome).length;
+     },
++    // Remove every exchanged message and restore the single welcome message.
++    clear() {
++      messages = [{ role: 'assistant', text: welcome, welcome: true }];
++    },
+   };
+ }
+diff --git a/apps/qz-assistant/public/index.html b/apps/qz-assistant/public/index.html
+index 106e18f..3bcdeca 100644
+--- a/apps/qz-assistant/public/index.html
++++ b/apps/qz-assistant/public/index.html
+@@ -19,6 +19,7 @@
+         <input id="question" name="question" autocomplete="off" placeholder="Ask a question, or press the microphone and speak">
+         <button id="mic" type="button" class="icon" aria-label="Speak your question" title="Speak your question">&#127908;</button>
+         <button id="ask" type="submit">Ask</button>
++        <button id="clear" type="button" class="icon" aria-label="Clear conversation" title="Clear conversation" disabled>Clear conversation</button>
+       </form>
+       <div class="options">
+         <label><input id="speak" type="checkbox"> Read answers aloud</label>
+diff --git a/apps/qz-assistant/tests/e2e/pages/assistant.page.js b/apps/qz-assistant/tests/e2e/pages/assistant.page.js
+index fa03169..e71a487 100644
+--- a/apps/qz-assistant/tests/e2e/pages/assistant.page.js
++++ b/apps/qz-assistant/tests/e2e/pages/assistant.page.js
+@@ -11,6 +11,7 @@ class AssistantPage {
+     this.messages = page.locator('#messages > li');
+     this.input = page.locator('#question');
+     this.askButton = page.locator('#ask');
++    this.clearButton = page.locator('#clear');
+     this.speakToggle = page.locator('#speak');
+   }
+ 
+@@ -51,9 +52,16 @@ class AssistantPage {
+     if (on) await this.speakToggle.check(); else await this.speakToggle.uncheck();
+   }
+ 
++  // Click "Clear conversation" and wait for the page to settle back to the single welcome message.
++  async clearConversation() {
++    await this.clearButton.click();
++    await expect(this.messages).toHaveCount(1);
++  }
++
+   messageCount() { return this.messages.count(); }
+   lastMessage() { return this.messages.last(); }
+   welcomeMessage() { return this.page.locator('#messages > li.welcome'); }
++  clearButtonEnabled() { return this.clearButton.isEnabled(); }
+   speechLog() { return this.page.evaluate(() => window.__speech || []); }
+ }
+ 
+diff --git a/apps/qz-assistant/tests/unit/conversation.test.mjs b/apps/qz-assistant/tests/unit/conversation.test.mjs
+index c4027fc..3bcdead 100644
+--- a/apps/qz-assistant/tests/unit/conversation.test.mjs
++++ b/apps/qz-assistant/tests/unit/conversation.test.mjs
+@@ -28,3 +28,34 @@ test('list returns a copy, so callers cannot change the conversation', () => {
+   c.list().push({ role: 'user', text: 'sneaky' });
+   assert.equal(c.list().length, 1);
+ });
++
++test('AC1: clear removes all messages and leaves only the welcome message', () => {
++  const c = createConversation();
++  c.add('user', 'What are the tool tiers?');
++  c.add('assistant', 'Four tiers.', [{ doc: 'tool-tiers.md', section: 'What are the tool tiers' }]);
++  c.clear();
++  assert.equal(c.list().length, 1);
++  assert.equal(c.list()[0].text, WELCOME);
++  assert.equal(c.list()[0].welcome, true);
++});
++
++test('AC3: a new conversation has nothing to clear (count is zero)', () => {
++  const c = createConversation();
++  assert.equal(c.count(), 0);
++});
++
++test('AC3: once a question is asked there is something to clear (count is positive)', () => {
++  const c = createConversation();
++  c.add('user', 'Who approves a gate?');
++  assert.ok(c.count() > 0);
++});
++
++test('AC1: after clearing, the conversation can be used again and count resets to zero', () => {
++  const c = createConversation();
++  c.add('user', 'first');
++  c.add('assistant', 'answer');
++  c.clear();
++  assert.equal(c.count(), 0);
++  c.add('user', 'second');
++  assert.equal(c.count(), 1);
++});
+
++++ new file apps/qz-assistant/tests/e2e/aid-5.spec.js
+'use strict';
+
+// Generated by the QualiZeal harness from results/AID-5-202610271900/test-cases.md. The qz-automation agent completes every
+// marked step using the page object; the titles carry the case and criterion ids that trace each criterion.
+const { test, expect } = require('@playwright/test');
+const { AssistantPage } = require('./pages/assistant.page');
+
+test.describe("AID-5 Clear the conversation", () => {
+  test("TC-01 (AC1): all messages are removed immediately without a confirmation prompt and only the welcome message is shown", async ({ page }) => {
+    const app = new AssistantPage(page);
+    await app.open();
+    // Given a conversation with at least one question and answer
+    await app.ask('What are the tool tiers?');
+    expect(await app.messageCount()).toBeGreaterThan(1);
+    // When I click "Clear conversation" (no dialog should appear; the page settles immediately)
+    await app.clearConversation();
+    // Then all messages are removed and only the welcome message is shown
+    await expect(app.messages).toHaveCount(1);
+    await expect(app.welcomeMessage()).toBeVisible();
+  });
+
+  test("TC-02 (AC2): the speech stops", async ({ page }) => {
+    const app = new AssistantPage(page);
+    await app.useFakeSpeech();
+    await app.open();
+    // Given the assistant is reading an answer aloud
+    await app.readAnswersAloud(true);
+    await app.ask('Who approves a gate?');
+    expect(await app.speechLog()).toContainEqual(expect.objectContaining({ call: 'speak' }));
+    const spokenBefore = (await app.speechLog()).filter((c) => c.call === 'cancel').length;
+    // When I click "Clear conversation"
+    await app.clearConversation();
+    // Then the speech stops (a cancel was issued when clearing)
+    const cancelledAfter = (await app.speechLog()).filter((c) => c.call === 'cancel').length;
+    expect(cancelledAfter).toBeGreaterThan(spokenBefore);
+  });
+
+  test("TC-03 (AC3): the \"Clear conversation\" button is disabled", async ({ page }) => {
+    const app = new AssistantPage(page);
+    await app.open();
+    // Given the conversation has no questions yet / When the chat is shown
+    // Then the "Clear conversation" button is disabled
+    await expect(app.clearButton).toBeDisabled();
+    // And once a question is asked it becomes enabled (confirms the disabled state tracks the conversation)
+    await app.ask('How are credits kept low?');
+    await expect(app.clearButton).toBeEnabled();
+  });
+});

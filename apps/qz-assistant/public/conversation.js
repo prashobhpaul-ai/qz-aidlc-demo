@@ -18,5 +18,9 @@ export function createConversation(welcome = WELCOME) {
     count() {
       return messages.filter((m) => !m.welcome).length;
     },
+    // Remove every exchanged message and restore the single welcome message.
+    clear() {
+      messages = [{ role: 'assistant', text: welcome, welcome: true }];
+    },
   };
 }

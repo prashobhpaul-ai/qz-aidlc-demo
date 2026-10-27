@@ -28,3 +28,34 @@ test('list returns a copy, so callers cannot change the conversation', () => {
   c.list().push({ role: 'user', text: 'sneaky' });
   assert.equal(c.list().length, 1);
 });
+
+test('AC1: clear removes all messages and leaves only the welcome message', () => {
+  const c = createConversation();
+  c.add('user', 'What are the tool tiers?');
+  c.add('assistant', 'Four tiers.', [{ doc: 'tool-tiers.md', section: 'What are the tool tiers' }]);
+  c.clear();
+  assert.equal(c.list().length, 1);
+  assert.equal(c.list()[0].text, WELCOME);
+  assert.equal(c.list()[0].welcome, true);
+});
+
+test('AC3: a new conversation has nothing to clear (count is zero)', () => {
+  const c = createConversation();
+  assert.equal(c.count(), 0);
+});
+
+test('AC3: once a question is asked there is something to clear (count is positive)', () => {
+  const c = createConversation();
+  c.add('user', 'Who approves a gate?');
+  assert.ok(c.count() > 0);
+});
+
+test('AC1: after clearing, the conversation can be used again and count resets to zero', () => {
+  const c = createConversation();
+  c.add('user', 'first');
+  c.add('assistant', 'answer');
+  c.clear();
+  assert.equal(c.count(), 0);
+  c.add('user', 'second');
+  assert.equal(c.count(), 1);
+});

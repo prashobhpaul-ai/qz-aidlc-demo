@@ -6,6 +6,7 @@ const list = document.getElementById('messages');
 const form = document.getElementById('ask-form');
 const input = document.getElementById('question');
 const mic = document.getElementById('mic');
+const clear = document.getElementById('clear');
 const speakToggle = document.getElementById('speak');
 
 function render() {
@@ -24,6 +25,7 @@ function render() {
     }),
   );
   list.scrollTop = list.scrollHeight;
+  clear.disabled = conversation.count() === 0;
 }
 
 async function ask(question) {
@@ -48,6 +50,12 @@ mic.addEventListener('click', () => {
   stopSpeaking();
   const started = listen((text) => ask(text));
   if (!started) mic.title = 'Speech input is not available in this browser';
+});
+
+clear.addEventListener('click', () => {
+  stopSpeaking();
+  conversation.clear();
+  render();
 });
 
 for (const b of document.querySelectorAll('.suggestion')) b.addEventListener('click', () => ask(b.textContent));

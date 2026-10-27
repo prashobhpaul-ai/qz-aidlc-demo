@@ -1,0 +1,11 @@
+[
+  {
+    "question": "When the employee clicks \"Clear conversation\", should the assistant confirm first before clearing?",
+    "options": [
+      "No confirmation — clear immediately (fastest, matches a lightweight chat; clearing is low-risk since nothing is saved)",
+      "Confirm with a browser dialog before clearing (prevents accidental loss of the current answers)",
+      "Clear immediately but show a brief Undo option"
+    ],
+    "why": "The story's open question (owner: Delivery manager) leaves this open, and it changes AC1's observable behaviour."
+  }
+]

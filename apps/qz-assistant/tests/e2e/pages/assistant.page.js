@@ -11,6 +11,7 @@ class AssistantPage {
     this.messages = page.locator('#messages > li');
     this.input = page.locator('#question');
     this.askButton = page.locator('#ask');
+    this.clearButton = page.locator('#clear');
     this.speakToggle = page.locator('#speak');
   }
 
@@ -51,9 +52,16 @@ class AssistantPage {
     if (on) await this.speakToggle.check(); else await this.speakToggle.uncheck();
   }
 
+  // Click "Clear conversation" and wait for the page to settle back to the single welcome message.
+  async clearConversation() {
+    await this.clearButton.click();
+    await expect(this.messages).toHaveCount(1);
+  }
+
   messageCount() { return this.messages.count(); }
   lastMessage() { return this.messages.last(); }
   welcomeMessage() { return this.page.locator('#messages > li.welcome'); }
+  clearButtonEnabled() { return this.clearButton.isEnabled(); }
   speechLog() { return this.page.evaluate(() => window.__speech || []); }
 }
 

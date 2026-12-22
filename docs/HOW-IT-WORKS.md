@@ -98,7 +98,7 @@ Kiro runs PreToolUse hooks in filename order and shows each run as a card in the
 |---|---|---|
 | qz-platform | The guard, the audit chain, human gates, compliance, integrity | On every tool call and every message, and before any pull request |
 | qz-delivery | Readiness, the router and model selection, the stage map onto AWS AI-DLC, briefs, clarifying questions, the conductor and stage agents | At `start` and at every `next` |
-| qz-test-automation | Test design, the 7 checks, Playwright spec skeletons on the page-object framework, the automation agent, the test run | In Construction |
+| qz-test-automation | Test design, the 9 checks, Playwright spec skeletons on the page-object framework, the automation agent, the test run | In Construction |
 | qz-observability | The timeline, hand-off ledger, token meter, and the reports posted on the pull request and the Jira story | Throughout, and at release |
 | qz-integrations | The Jira and GitHub adapters | At start, pull request, gates and release |
 

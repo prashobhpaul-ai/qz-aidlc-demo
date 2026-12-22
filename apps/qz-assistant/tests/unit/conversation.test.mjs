@@ -1,3 +1,4 @@
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createConversation, WELCOME } from '../../public/conversation.js';

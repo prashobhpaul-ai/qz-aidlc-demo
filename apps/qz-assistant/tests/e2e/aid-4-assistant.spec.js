@@ -1,7 +1,8 @@
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
 'use strict';
 
 // AID-4 Company assistant with voice (delivered earlier). Kept as a regression suite.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./pages/fixtures');
 const { AssistantPage } = require('./pages/assistant.page');
 
 test.describe('AID-4 Company assistant with voice', () => {

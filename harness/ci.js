@@ -7,6 +7,7 @@
 const c = require('./lib/common');
 const extensions = require('./lib/extensions');
 const integrity = require('./lib/integrity');
+const authorship = require('./lib/authorship');
 
 const base = process.env.BASE_SHA || 'origin/main';
 const body = process.env.PR_BODY || '';
@@ -20,6 +21,10 @@ const secrets = pol.secrets.filter((s) => added.some((l) => new RegExp(s.match).
 add('secrets', !secrets.length, secrets.length ? secrets.join(', ') : `${added.length} added lines, none look like a secret`);
 const policy = rules.filter((r) => added.some((l) => new RegExp(r.match).test(l))).map((r) => r.id);
 add('code policy', !policy.length, policy.length ? policy.join(', ') : 'no eval, process spawning, skipped tests or external calls');
+
+const changed = c.git(['diff', '--name-only', '--diff-filter=d', `${base}...HEAD`, '--', 'apps']).out.split('\n').filter(Boolean);
+const unsigned = authorship.problems(changed);
+add('owner line', !unsigned.length, unsigned.length ? unsigned.join('; ') : `every changed script names its owner on line 1 (${changed.length} files)`);
 
 const sections = ['## Summary', '## What changed', '## How I tested'].filter((h) => !body.includes(h));
 add('pull request description', !sections.length, sections.length ? `missing ${sections.join(', ')}` : 'summary, changes and testing described');

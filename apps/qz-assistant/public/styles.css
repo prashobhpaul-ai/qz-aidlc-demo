@@ -1,11 +1,12 @@
+/* Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30 */
 :root {
   --ink: #17202f;
   --muted: #566175;
   --line: #dbe1ea;
   --bg: #eef2f7;
   --card: #ffffff;
-  --brand: #0b5f86;
-  --accent: #d9481f;
+  --brand: #0068b8;
+  --accent: #d9264a;
   --soft: #e6f0f5;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   color: var(--ink);
@@ -30,13 +31,19 @@ body {
 }
 
 .brand {
-  font-weight: 700;
-  font-size: 22px;
-  color: var(--brand);
+  height: 22px;
+  width: auto;
 }
 
-.brand-accent {
-  color: var(--accent);
+/* Watermark: the company logo, very faint, across the whole page. It never takes a click. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  opacity: 0.07;
+  background: url("/qualizeal-watermark.png") center / 400px auto;
 }
 
 .product {

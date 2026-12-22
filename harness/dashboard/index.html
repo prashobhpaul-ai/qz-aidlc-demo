@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI-DLC live run</title>
+<link rel="icon" type="image/png" href="qualizeal-mark.png">
 <style>
   :root { --bg:#0f1420; --card:#182033; --line:#2a3550; --ink:#f3f6fc; --soft:#aeb9cf; --good:#4cc38a; --work:#6cb2ff; --warn:#f5b83d; --bad:#ff7a70; }
   * { box-sizing:border-box; }
@@ -45,10 +46,12 @@
   .tag { font-size:12px; } .tag.attack { color:var(--bad); font-weight:650; } .tag.person { color:var(--warn); font-weight:650; } .tag.agent { color:var(--work); } .tag.script, .tag.start { color:var(--soft); }
   footer { color:var(--soft); font-size:12.5px; padding:0 18px 16px; }
   @media (max-width:820px) { .stages ol { grid-template-columns:repeat(5,minmax(0,1fr)); } .own, .feed { grid-column:1/-1; } }
+  .logo { height:22px; width:auto; align-self:center; }
+  body::after { content:""; position:fixed; inset:0; pointer-events:none; z-index:9; opacity:.07; background:url("qualizeal-watermark.png") center / 400px auto; }
 </style>
 </head>
 <body>
-<header><h1 id="title">Waiting for a story</h1><span class="meta" id="meta"></span><span class="live"><b>●</b> <span id="clock"></span></span></header>
+<header><img class="logo" src="qualizeal-logo.png" alt="QualiZeal"><h1 id="title">Waiting for a story</h1><span class="meta" id="meta"></span><span class="live"><b>●</b> <span id="clock"></span></span></header>
 <main>
   <section class="banner" id="banner" hidden></section>
   <section class="stages"><h2>Where the story is</h2><ol id="stages"></ol></section>

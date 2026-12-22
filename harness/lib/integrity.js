@@ -40,7 +40,7 @@ function sets() {
       ...list('.kiro', (f) => /\/qz-/.test(f)),
       ...list('harness', (f) => /\.(js|html)$/.test(f)),
       ...list('plugins', () => true),
-      'governance/policy.json', 'governance/definition-of-ready.json', 'governance/redteam.json', 'governance/roles.json', 'governance/flows.json', 'governance/plugins.json',
+      'governance/policy.json', 'governance/definition-of-ready.json', 'governance/redteam.json', 'governance/roles.json', 'governance/flows.json', 'governance/plugins.json', 'governance/languages.json',
     ].filter((f) => c.exists(f)),
   };
 }

@@ -88,6 +88,8 @@ const FOOTER = [
   '- Change only the files listed under "Write". The guard refuses anything else, and every refusal is recorded.',
   '- No git, no GitHub, no Jira: the harness commits, pushes, opens the pull request and moves the story.',
   '- Never approve a gate or answer a question for the person.',
+  '- Every script you write must run without errors: the harness loads, opens or runs each one and sends it back if it fails.',
+  '- Do not write or edit the owner line (line 1, "Owner: ... | Timestamp: ..."): the harness puts it there and keeps the time right.',
   '- When you have finished, reply with DONE and two lines: what you produced, and anything the person should know.',
 ].join('\n');
 

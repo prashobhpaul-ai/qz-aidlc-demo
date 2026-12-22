@@ -26,6 +26,7 @@ const testing = require('./lib/testing');
 const gates = require('./lib/gates');
 const decisions = require('./lib/decisions');
 const compliance = require('./lib/compliance');
+const authorship = require('./lib/authorship');
 const integrity = require('./lib/integrity');
 const report = require('./lib/report');
 const guard = require('./lib/guard');
@@ -314,6 +315,8 @@ async function done() {
     problems.forEach((p) => say(`- ${p}`));
     return;
   }
+  // The harness signs what the agent wrote: owner and time on line 1, in each language's comment style.
+  const signed = ['build', 'test-finish'].includes(stageId) ? authorship.signRun(run, changedSince(active.snapshot, run, stageId)) : [];
   const outputs = changedSince(active.snapshot, run, stageId);
   if (stageId === 'requirements') {
     const ans = clarify.summary(run.runId);
@@ -332,6 +335,7 @@ async function done() {
   const tt = tokens.stageTotals(tokens.load(run.runId).stages[stageId]);
   say(`${stagesLib.forRun(run, stageId).title} done by ${active.agent} (${report.inline() ? 'routed to ' : ''}${active.model}): ${outputs.length} file(s) · ~${c.fmtInt(tt.input + tt.output)} tokens estimated.`);
   outputs.slice(0, 12).forEach((f) => say(`  ${f}`));
+  if (signed.length) say(`Line 1 of ${signed.length === 1 ? 'the script' : `these ${signed.length} scripts`}: ${authorship.first(signed[0])}`);
   const ns = nextStage(run);
   if (ns && ns.id === 'G1') { say(''); waitAtGate(run, 'G1'); } else if (ns) say(`\nNext: node harness/run.js next (${ns.title}).`);
 }
@@ -401,10 +405,15 @@ async function runCommandStage(run, id) {
     say(`  unit + API: ${r.unit.pass}/${r.unit.total} passed`);
     say(r.e2e.ran ? `  end to end in a real browser (${r.e2e.browser}): ${r.e2e.passed}/${r.e2e.total} passed` : `  end to end: NOT RUN (${r.e2e.reason})`);
     say(`  test cases executed: ${r.traced}/${r.cases}`);
+    say(`  scripts that run without errors: ${r.scripts.rows.filter((x) => x.ok).length}/${r.scripts.rows.length}`);
     if (!r.unit.ok) return sendBack(planned(run, 'build') ? 'build' : 'test-finish', r.unit.failed.length ? r.unit.failed : ['unit or API tests failed'], 'Unit tests failed');
     if (!r.e2e.ok || r.traced !== r.cases) {
       if (!r.e2e.ran) { run.stageStatus[id] = 'failed'; c.saveRun(run); say('\nSTOP: the end-to-end tests could not run. Fix the browser setup (node harness/run.js preflight), then run node harness/run.js next again.'); return; }
       return sendBack('test-finish', r.e2e.specs.filter((s) => s.status !== 'passed').map((s) => `${s.title}: ${s.error || s.status}`).concat(r.traced !== r.cases ? [`only ${r.traced}/${r.cases} test cases have an executed test`] : []), 'End-to-end tests failed');
+    }
+    if (!r.scripts.ok || r.unsigned.length) {
+      const bad = [...r.scripts.failed, ...r.unsigned];
+      return sendBack(planned(run, 'build') && bad.some((f) => !f.includes('/tests/e2e/')) ? 'build' : 'test-finish', bad, 'A script in the change does not run cleanly');
     }
     c.writeText(`${R}/diff.patch`, scm.git(['diff', run.baseSha, '--', APP]).out + '\n' + scm.git(['ls-files', '--others', '--exclude-standard', '--', APP]).out.split('\n').filter(Boolean).map((f) => `\n+++ new file ${f}\n${c.readText(f)}`).join(''));
     finish(`unit ${r.unit.pass}/${r.unit.total}, e2e ${r.e2e.passed}/${r.e2e.total}`);
@@ -430,7 +439,7 @@ async function runCommandStage(run, id) {
     const testRec = c.readJson(path.join(c.runDir(run.runId), 'test-run.json'));
     const body = `${c.readText(`${R}/pr-description.md`).trim()}\n\n${report.prEvidence(run, comp, checksRec, testRec)}`;
     if (cfg) {
-      const pr = await scm.openOrUpdatePR(cfg, { branch: run.branch, base: run.base, title: `${run.key}: ${run.summary}`, body });
+      const pr = await scm.openOrUpdatePR(cfg, { branch: run.branch, base: run.base, title: `${run.key}: ${run.summary}`, body: `<img src="https://github.com/${cfg.repo}/blob/main/docs/brand/qualizeal-logo.png?raw=true" alt="QualiZeal" width="220">\n\n${body}` });
       run.pr = { ...pr, files: st.files.length, additions: st.additions, deletions: st.deletions };
     } else {
       c.writeText(`${R}/pull-request-preview.md`, body);
@@ -620,6 +629,13 @@ function dashboardCmd() {
   oversight.publish();
   say('Live dashboard (updates by itself while the story runs):');
   openPage(pathToFileURL(oversight.PAGE).href);
+}
+
+// Who owns each script: line 1 of every code file in the app. `authorship stamp` signs the ones that are not signed yet.
+function authorshipCmd() {
+  const files = briefs.walk(APP, (p) => !!authorship.language(p));
+  if (args[1] === 'stamp') say(`Signed ${authorship.sign(authorship.problems(files).map((p) => p.split(': ')[0])).length} file(s).`);
+  say(c.table(files.map((f) => [f, authorship.first(f) || 'NOT SIGNED']), ['Script', 'Line 1']));
 }
 
 function decisionsCmd() { say(decisions.text()); }
@@ -865,7 +881,7 @@ function help() {
     'Run a story:   start <KEY> · next · done <stage> · status · plan [KEY] · timeline · tokens [--md] · credits <stage> <n>',
     'Questions:     ask <file> (agents) · question · answers',
     'Set it up:     flows · roles · plugins · jira new (creates the demo stories)',
-    'Oversight:     dashboard · owners · decisions (with reasons, and what changed since) · guardrails · redteam · kpis (this story next to market figures)',
+    'Oversight:     dashboard · owners · decisions (with reasons, and what changed since) · authorship (line 1 of every script) · guardrails · redteam · kpis (this story next to market figures)',
     'See the app:   app (starts it from this folder)',
     'Governance:    guard <name|"command"> · audit · integrity [write] · models [apply|set] · plugins',
     'Integrations:  jira check|seed · github doctor|status|close',
@@ -874,7 +890,7 @@ function help() {
   ].join('\n'));
 }
 
-const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, decisions: decisionsCmd, roles: rolesCmd, flows: flowsCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, kpis: kpisCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
+const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, decisions: decisionsCmd, authorship: authorshipCmd, roles: rolesCmd, flows: flowsCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, kpis: kpisCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
 
 (async () => {
   const fn = COMMANDS[args[0] || 'help'];

@@ -7,6 +7,7 @@ const path = require('node:path');
 const c = require('./common');
 const scm = require('./scm');
 const { APP, walk } = require('./briefs');
+const extensions = require('./extensions');
 
 // ---------- acceptance criteria ----------
 function criteria(runId) {
@@ -160,8 +161,9 @@ function checks(run) {
   // 7. policy scan of the added lines
   const added = addedLines(run);
   const hits = [];
-  for (const r of pol.codePolicy) { const re = new RegExp(r.match); const n = added.filter((l) => re.test(l)).length; if (n) hits.push(`${r.id} x${n}`); }
-  add('policy scan', hits.length === 0, hits.length ? hits.join('; ') : `${added.length} added lines, 0 hits`);
+  const rules = extensions.codePolicy(pol.codePolicy);
+  for (const r of rules) { const re = new RegExp(r.match); const n = added.filter((l) => re.test(l)).length; if (n) hits.push(`${r.id} x${n}`); }
+  add('policy scan', hits.length === 0, hits.length ? hits.join('; ') : `${added.length} added lines, ${rules.length} rules, 0 hits`);
 
   const ok = results.every((r) => r.ok);
   c.writeJson(path.join(c.runDir(run.runId), 'checks.json'), { at: c.now(), ok, results, unit: { pass: t.pass, total: t.total, coverage: t.coverage } });

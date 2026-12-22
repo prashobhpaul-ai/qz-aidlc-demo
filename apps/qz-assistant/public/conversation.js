@@ -1,6 +1,6 @@
 // Conversation state for the assistant. No DOM here, so it can be unit tested with node:test.
 
-export const WELCOME = 'Hello. Tell me what happened to your car, or ask a question about roadside help.';
+export const WELCOME = 'Hello. Ask me about AI-DLC, the harness, approval gates, or how this demo keeps credits low.';
 
 export function createConversation(welcome = WELCOME) {
   let messages = [{ role: 'assistant', text: welcome, welcome: true }];

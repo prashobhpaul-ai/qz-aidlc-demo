@@ -1,0 +1,27 @@
+{
+  "$comment": "One engine, three ways to run it. A story names its flow in its work item (flow: aidlc, pdlc or ai-stlc). A flow can rename the phases and stages, leave stages out, make a stage always run, and name the role behind each approval. Everything else (guard, screening, audit, roles, tokens) is the same in every flow.",
+  "default": "aidlc",
+  "flows": {
+    "aidlc": {
+      "name": "AI-DLC",
+      "for": "Engineering teams: a story becomes a merged change",
+      "approvals": { "G1": "product-owner", "G2": "engineering-lead", "merge": "release-manager" }
+    },
+    "pdlc": {
+      "name": "PDLC",
+      "for": "Product teams: the same change, led by product, always with a design",
+      "phases": { "Inception": "Discover and define", "Construction": "Design and deliver", "Release": "Launch" },
+      "titles": { "requirements": "Product requirements", "design": "Solution design", "G1": "Gate 1: product approval", "G2": "Gate 2: launch approval", "release": "Launch and close" },
+      "always": ["design"],
+      "approvals": { "G1": "product-owner", "G2": "product-owner", "merge": "release-manager" }
+    },
+    "ai-stlc": {
+      "name": "AI-STLC",
+      "for": "Quality teams: a test story becomes running, traceable tests. No product code changes",
+      "phases": { "Inception": "Test planning", "Construction": "Test design and execution", "Release": "Test closure" },
+      "titles": { "requirements": "Test requirements", "G1": "Gate 1: test plan approval", "G2": "Gate 2: test sign-off", "review": "Test review and PR write-up", "release": "Test closure" },
+      "skip": ["design", "build", "checks"],
+      "approvals": { "G1": "qa-lead", "G2": "engineering-lead", "merge": "release-manager" }
+    }
+  }
+}

@@ -113,6 +113,12 @@ async function openOrUpdatePR(cfg, { branch, base, title, body }) {
   return { number: made.data.number, url: made.data.html_url, author: made.data.user && made.data.user.login, reused: false };
 }
 
+// The account behind the connection, as GitHub reports it.
+async function user(cfg) {
+  const r = await api(cfg, 'GET', '/user');
+  return r.ok && r.data && r.data.login ? { login: r.data.login } : { login: '', error: why(r) };
+}
+
 async function comment(cfg, number, body) {
   const r = await api(cfg, 'POST', `/repos/${cfg.repo}/issues/${number}/comments`, { body });
   if (!r.ok) c.fail(`could not comment on #${number}: ${why(r)}`);
@@ -239,4 +245,4 @@ async function doctor() {
   return { rows, cfg, login: me.ok ? me.data.login : '' };
 }
 
-module.exports = { ensureRepo, publishMain, TOKEN_HELP, gh, git, currentBranch, sha, dirty, startBranch, commitWork, stats, pushFeature, openOrUpdatePR, comment, pr, syncMain, nextVersion, tag, close, doctor, featureOnly, mask };
+module.exports = { user, ensureRepo, publishMain, TOKEN_HELP, gh, git, currentBranch, sha, dirty, startBranch, commitWork, stats, pushFeature, openOrUpdatePR, comment, pr, syncMain, nextVersion, tag, close, doctor, featureOnly, mask };

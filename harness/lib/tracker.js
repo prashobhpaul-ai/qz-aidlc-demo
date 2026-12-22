@@ -181,6 +181,31 @@ async function ensure(wi) {
   return { key: wi.key, action: 'up to date (local)', status: i.status };
 }
 
+// Creates a new issue from a story and puts it in the running sprint, so it shows on the board (used by `jira new`).
+async function create(story) {
+  if (mode() === 'jira-cloud') {
+    const fields = { project: { key: info().project }, summary: story.summary, description: adf(story.description) };
+    let made = null;
+    for (const type of ['Story', 'Task']) {
+      try { made = await api('POST', '/rest/api/3/issue', { fields: { ...fields, issuetype: { name: type } } }); break; } catch (e) { if (type === 'Task') throw e; }
+    }
+    let sprint = '';
+    try {
+      const boards = (await api('GET', `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(info().project)}&type=scrum`)).values || [];
+      for (const b of boards) {
+        const s = ((await api('GET', `/rest/agile/1.0/board/${b.id}/sprint?state=active`)).values || [])[0];
+        if (s) { await api('POST', `/rest/agile/1.0/sprint/${s.id}/issue`, { issues: [made.key] }); sprint = s.name; break; }
+      }
+    } catch (e) { sprint = `not added to a sprint (${e.message.slice(0, 80)})`; }
+    return { key: made.key, status: 'To Do', sprint, url: browseUrl(made.key) };
+  }
+  const db = localDb();
+  const key = `${info().project}-${Math.max(0, ...db.issues.map((i) => Number(i.key.split('-')[1]) || 0)) + 1}`;
+  db.issues.push({ key, summary: story.summary, status: 'To Do', reporter: story.requester, description: story.description, comments: [], links: [], history: [] });
+  localSave(db);
+  return { key, status: 'To Do', sprint: 'local board', url: browseUrl(key) };
+}
+
 // Before a take: removes every comment the Jira account behind .env.jira wrote on the story (the harness posts as that
 // account, so this includes comments from earlier takes and earlier versions of the demo) and every web link on it.
 // Comments by other people are left alone. Used by demo/jira-ready.js for the stories that are shown live.
@@ -226,4 +251,4 @@ async function undo(key) {
   return removed;
 }
 
-module.exports = { whyLocal, info, mode, get, transition, comment, link, ensure, undo, cleanStory, browseUrl, adf };
+module.exports = { whyLocal, info, mode, get, transition, comment, link, create, ensure, undo, cleanStory, browseUrl, adf };

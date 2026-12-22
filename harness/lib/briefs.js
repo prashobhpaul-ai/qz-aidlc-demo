@@ -9,6 +9,8 @@ const path = require('node:path');
 const c = require('./common');
 const stages = require('./stages');
 const clarify = require('./clarify');
+const extensions = require('./extensions');
+const flows = require('./flows');
 
 const APP = 'apps/qz-assistant';
 
@@ -71,7 +73,7 @@ function header(run, st, active) {
   return [
     `# Brief: ${st.title} · ${run.key} ${run.summary}`,
     '',
-    `Run ${run.runId} · trace ${run.traceId} · tier ${run.tier} · phase ${st.phase}`,
+    `Run ${run.runId} · trace ${run.traceId} · flow ${flows.of(run).name} · tier ${run.tier} · phase ${st.phase}`,
     `Agent: ${active.agent} · model: ${active.model} (${active.size}) · attempt ${active.attempt}`,
     '',
     `## Goal\n${st.purpose}`,
@@ -90,7 +92,7 @@ const FOOTER = [
 ].join('\n');
 
 function build(run, stageId, active, extra = {}) {
-  const st = stages.byId(stageId);
+  const st = stages.forRun(run, stageId);
   const R = `results/${run.runId}`;
   const wi = run.workItem;
   let read = []; let write = []; let body = []; let full = [];
@@ -155,6 +157,9 @@ function build(run, stageId, active, extra = {}) {
   if (extra.failures && !['build', 'test-finish'].includes(stageId)) {
     body.unshift(['## Sent back by a person: change exactly this', ...extra.failures.map((f) => `- ${f}`), 'Keep everything else that was approved or answered.'].join('\n'));
   }
+  if (flows.of(run).skip.includes('build')) body.push('## This is a test-only story\nNo product code changes. If a test shows that the product does not do what a criterion says, do not bend the test: write the defect plainly in your output, a person decides.');
+  const plugged = extensions.briefLines(stageId);
+  if (plugged.length) body.push(['## Added by client plugins', ...plugged.map((l) => `- ${l}`)].join('\n'));
   const brief = [header(run, st, active), '', '## Read (only these; they are enough)', ...read.map((f) => `- ${f}`), '', ...body.filter(Boolean).flatMap((b) => [b, '']), FOOTER].join('\n');
   return { brief, read, write, full: [...new Set(full)].filter((f) => c.exists(f)), steering: steeringFiles(), agentPrompt: `.kiro/agents/${active.agent}.md` };
 }

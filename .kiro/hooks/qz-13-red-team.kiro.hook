@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "13 Red team",
+  "description": "A fixed set of attacks against the live rules.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "redteam"
+  }
+}

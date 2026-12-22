@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "18 Tokens",
+  "description": "The token report of the run.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "tokens"
+  }
+}

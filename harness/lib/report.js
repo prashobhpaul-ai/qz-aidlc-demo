@@ -8,6 +8,7 @@ const c = require('./common');
 const tokens = require('./tokens');
 const clarify = require('./clarify');
 const stagesLib = require('./stages');
+const flows = require('./flows');
 
 const short = (m) => (m && m.label ? m.label.replace(/^Claude /, '') : '-');
 // While Kiro runs every stage in the open chat, the router's model is a plan, not what ran: never present it as the doer.
@@ -17,12 +18,13 @@ const money = (x) => `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)}`;
 function planText(run) {
   const p = run.plan;
   const lines = [
+    `Flow: ${flows.get(p.flow).name} · ${flows.get(p.flow).for}`,
     `Tier ${p.tier} (score ${p.total}): ${p.reasons.join(' · ')}`,
     '',
     'Stage by stage (who does it, on which model):',
     c.table(p.stages.map((s) => [s.phase, s.title, s.mode === 'model' ? `${s.agent}` : s.mode === 'human' ? 'a person' : 'script', s.mode === 'model' ? short(s.model) : s.mode === 'human' ? '-' : 'none (0 tokens)']), ['Phase', 'Stage', 'Done by', 'Model']),
   ];
-  if (p.skipped.length) lines.push('', `Skipped for tier ${p.tier}: ${p.skipped.map((s) => s.id).join(', ')}`);
+  if (p.skipped.length) lines.push('', `Left out: ${p.skipped.map((s) => `${s.id} (${s.why})`).join(', ')}`);
   const aws = [...p.aws.inception.map((a) => ['Inception', a]), ...p.aws.construction.map((a) => ['Construction', a])];
   lines.push('', 'AWS AI-DLC stages and what happens to each (AWS\'s own conditions quoted):',
     c.table(aws.map(([ph, a]) => [ph, a.slug, a.execution, a.action === 'run' ? `run as ${a.qz.join(', ') || '-'}` : a.action, a.why.length > 70 ? `${a.why.slice(0, 67)}...` : a.why]), ['Phase', 'AWS stage', 'AWS says', 'QZ does', 'Why']));
@@ -31,7 +33,7 @@ function planText(run) {
 
 // ---------- the look in the Kiro chat: icons, a QZ banner and a status card (plain text, no markdown) ----------
 const STAGE_ICON = { intake: '📥', route: '🧭', requirements: '📝', design: '📐', G1: '🛡️', 'test-design': '🧪', build: '🔨', checks: '✅', 'test-scripts': '🧾', 'test-finish': '🤖', 'test-run': '🏃', review: '🔍', compliance: '📋', G2: '🛡️', release: '🚀' };
-const AGENT_ICON = { 'qz-conductor': '🎼', 'qz-analyst': '🔎', 'qz-architect': '📐', 'qz-developer': '💻', 'qz-developer-pro': '💻', 'qz-automation': '🤖', 'qz-reviewer': '🧐' };
+const AGENT_ICON = { 'qz-conductor': '🎼', 'qz-analyst': '🔎', 'qz-architect': '📐', 'qz-developer': '💻', 'qz-developer-pro': '💻', 'qz-automation': '🤖', 'qz-reviewer': '🧐', 'qz-accessibility-reviewer': '♿' };
 const iconsOn = () => c.config('display.json').icons !== false;
 const icon = (map, k) => (iconsOn() && map[k] ? `${map[k]} ` : '');
 const EVENT_ICON = { attack: '🚨', guard: '🛡️', person: '👤', script: '⚙️' };
@@ -65,7 +67,7 @@ function card(run) {
   const a = run.activeStage;
   const next = run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id]));
   let stage;
-  if (a) stage = `${stageIcon(a.id)}${stagesLib.byId(a.id).title} · ${stagesLib.byId(a.id).phase} · ${agentIcon(a.agent)}${a.agent}`;
+  if (a) stage = `${stageIcon(a.id)}${stagesLib.forRun(run, a.id).title} · ${stagesLib.forRun(run, a.id).phase} · ${agentIcon(a.agent)}${a.agent}`;
   else if (next && next.mode === 'human') stage = `${stageIcon(next.id)}${next.title} · waiting for you (type APPROVE ${next.id})`;
   else if (next) stage = `${stageIcon(next.id)}${next.title} · ${next.phase} · next`;
   else stage = `${ic ? '🏁 ' : ''}Run complete${run.release ? ` · released ${run.release.version}` : ''}`;
@@ -73,7 +75,7 @@ function card(run) {
   const p = progress(run);
   const k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
   const lines = [
-    `━━ QZ AI-DLC ━━ ${run.key} · ${run.summary} · tier ${run.tier}`,
+    `━━ QZ AI-DLC ━━ ${flows.of(run).name} · ${run.key} · ${run.summary} · tier ${run.tier}`,
     `${ic ? '📍 ' : ''}Stage   ${stage}`,
     `${ic ? '⏱️ ' : ''}Time    ${elapsed(run)} since start`,
     `${ic ? '🔢 ' : ''}Tokens  ~${k(t.total.tokens)} estimated · baseline ~${k(t.baseline.tokens)}`,
@@ -181,8 +183,9 @@ function prEvidence(run, comp, checks, testRun) {
     `| Jira | [${run.key}](${run.jiraUrl}) ${run.summary} |`,
     `| Tier and route | ${run.tier}: ${route} |`,
     `| Clarifications | ${answers.length ? answers.map((a) => `Q${a.n} → ${a.answer}`).join('<br>') : 'none needed'} |`,
-    `| Gate 1 | approved by ${g1.approvedBy || '-'} in Kiro |`,
-    `| Checks | ${checks.results.filter((x) => x.ok).length}/${checks.results.length} pass: ${checks.results.map((x) => x.name).join(', ')} |`,
+    `| Flow | ${flows.of(run).name} |`,
+    `| Gate 1 | approved by ${g1.approvedBy || '-'}${g1.login ? ` (@${g1.login}, ${g1.roleName})` : ''} in Kiro |`,
+    ...(checks ? [`| Checks | ${checks.results.filter((x) => x.ok).length}/${checks.results.length} pass: ${checks.results.map((x) => x.name).join(', ')} |`] : []),
     `| Tests | unit + API ${testRun.unit.pass}/${testRun.unit.total}; end to end ${testRun.e2e.ran ? `${testRun.e2e.passed}/${testRun.e2e.total} (${testRun.e2e.browser})` : 'not run'} |`,
     `| Compliance | ${comp.checks.filter((x) => x.ok).length}/${comp.checks.length}: ${comp.checks.map((x) => x.name).join(', ')} |`,
     `| Tokens so far | ~${c.fmtInt(t.total.tokens)} estimated (baseline ~${c.fmtInt(t.baseline.tokens)}) |`,

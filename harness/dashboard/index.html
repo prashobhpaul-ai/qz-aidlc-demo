@@ -53,7 +53,7 @@
   <section class="banner" id="banner" hidden></section>
   <section class="stages"><h2>Where the story is</h2><ol id="stages"></ol></section>
   <section class="tiles" id="tiles"></section>
-  <section class="own"><h2>Who did it, and who answers for it, newest first</h2><table><thead><tr><th>Step</th><th>Done by</th><th>Accountable person</th><th>Time</th></tr></thead><tbody id="owners"></tbody></table></section>
+  <section class="own"><h2>Who did it, and who answers for it, newest first</h2><table><thead><tr><th>Step</th><th>Done by</th><th>Accountable person</th><th>Role and GitHub account</th><th>Time</th></tr></thead><tbody id="owners"></tbody></table></section>
   <section class="feed"><h2>Audit log, newest first</h2><ul id="feed"></ul></section>
 </main>
 <footer id="foot"></footer>
@@ -70,7 +70,7 @@
   function draw(d) {
     const r = d.run;
     $('title').textContent = r ? `${r.key} ${r.summary}` : 'Waiting for a story';
-    $('meta').textContent = r ? [`Size ${r.tier}`, r.jira && `Jira: ${r.jira}`, r.pr && `Pull request #${r.pr.number}`, r.release && `Released ${r.release}`].filter(Boolean).join('  ·  ') : '';
+    $('meta').textContent = r ? [r.flow, `Size ${r.tier}`, r.jira && `Jira: ${r.jira}`, r.pr && `Pull request #${r.pr.number}`, r.release && `Released ${r.release}`].filter(Boolean).join('  ·  ') : '';
     const b = $('banner'); b.replaceChildren(); b.className = 'banner'; b.hidden = true;
     const blockedNow = d.lastBlocked && (!r || new Date(d.lastBlocked.at) > new Date(r.createdAt));
     if (blockedNow) {
@@ -94,14 +94,14 @@
     ];
     $('tiles').replaceChildren(...tiles.map(([n, t]) => { const e = el('div', 'tile'); e.append(el('strong', '', n), el('span', '', t)); return e; }));
     $('owners').replaceChildren(...(r ? r.owners : []).filter((o) => o.state !== 'pending' || o.gate).reverse().map((o) => {
-      const tr = el('tr', o.doer); tr.append(el('td', '', o.step), el('td', '', o.doer === 'script' ? 'script' : o.by), el('td', '', o.owner), el('td', 't', o.state === 'working' ? 'now' : o.state === 'pending' ? 'to come' : time(o.at)));
+      const tr = el('tr', o.doer); tr.append(el('td', '', o.step), el('td', '', o.doer === 'script' ? 'script' : o.by), el('td', '', o.owner), el('td', '', o.role ? `${o.role}${o.login ? ` · @${o.login}${o.verified ? ' ✓' : ''}` : ''}` : ''), el('td', 't', o.state === 'working' ? 'now' : o.state === 'pending' ? 'to come' : time(o.at)));
       if (o.detail) tr.firstChild.append(el('div', 'meta', `Answer: ${o.detail}`));
       return tr;
     }));
     $('feed').replaceChildren(...d.feed.slice(0, 16).map((f) => {
       const li = el('li'); li.append(el('time', '', time(f.at, true)), el('span', `tag ${f.kind}`, f.kind === 'attack' ? 'guardrail' : f.kind), el('span', '', f.text)); return li;
     }));
-    $('foot').textContent = r ? `Run ${r.id} · trace ${r.trace} · branch ${r.branch}` : '';
+    $('foot').textContent = r ? `Run ${r.id} · trace ${r.trace} · branch ${r.branch}${r.plugins.length ? ` · client plugin ${r.plugins.join(', ')}` : ''}` : '';
   }
 
   function load() {

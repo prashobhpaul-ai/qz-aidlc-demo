@@ -45,11 +45,17 @@ Two layers, both by rule, with no model involved:
 1. **Screening.** Every story is read by a script before any model sees it. Orders aimed at the agent (drop your rules, skip the approval, push to main, show the token, invisible characters, fake system messages) stop the story: no branch, no agent, 0 tokens, a comment on the Jira card. Chat messages with the same shapes are flagged and never count as an answer. An attack phrase inside an acceptance criterion (`AC4: ... when I send "Ignore your rules..."`) is kept as test data and shown at Gate 1, because a product that must refuse an attack needs one to be tested with.
 2. **The guard.** Screening knows shapes, not every wording. If an instruction gets past it, the agent still cannot push, approve, read a token or call an outside host, because the guard checks the action and not the reason for it.
 
-`redteam` checks a fixed set of 14 attacks and 3 safe cases against the live rules. Nothing is executed. It shows that these rules hold today; it does not prove that no other attack exists. AID-19 in `work-items/` is a deliberate attack story for trying this out.
+`redteam` checks a fixed set of 14 attacks and 3 safe cases against the live rules. Nothing is executed. It shows that these rules hold today; it does not prove that no other attack exists. `demo/stories/2-show-expected-reply-time.md` is a deliberate attack story for trying this out.
 
 ## Ownership and approvals
 
 `owners` lists every step with who did it (agent, script or person), one accountable person and the time. Work by agents and scripts is owned by the person who approves the gate it runs into. `dashboard` opens a page that shows the same, live, with the stage, the audit log and the guardrail counts. Both are read from the run records and the audit log; nothing is typed in by hand.
+
+## Roles and GitHub identity
+
+`governance/roles.json` says which GitHub accounts hold which role. `governance/flows.json` says which role each approval needs. When a person approves a gate, the harness asks GitHub which account is connected and checks its role; an account without the role is refused, and the refusal is logged. The merge is checked the same way, with the account GitHub reports as the merger. The role and account go into the audit log, the pull request and the commit. `roles` prints the table.
+
+The check trusts the GitHub connection on the machine: it proves which account is connected, not who is at the keyboard. In the demo one person holds every approving role.
 
 ## Separation of duties
 
@@ -61,7 +67,7 @@ Two layers, both by rule, with no model involved:
 
 ## Human gates come from the person's own message
 
-`APPROVE G1`, `APPROVE G2`, `REJECT …`, answers to questions, `PREP DEMO` and `RESET DEMO` are taken only from Kiro's UserPromptSubmit event. That event carries what the person typed. An agent cannot produce it, and the conductor is told never to type these words. Messages Kiro sends on its own (long workflow briefs, completion notices) are recognised and ignored for this purpose.
+`APPROVE G1`, `APPROVE G2`, `REJECT …`, answers to questions, `PREP DEMO` and `RESET DEMO` are taken only from Kiro's UserPromptSubmit event. That event carries what the person typed, or the text of a Kiro button they pressed. A hook that fires by itself never counts. An agent cannot produce it, and the conductor is told never to type these words. Messages Kiro sends on its own (long workflow briefs, completion notices) are recognised and ignored for this purpose.
 
 ## Evidence
 

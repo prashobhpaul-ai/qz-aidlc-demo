@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "16 Start the test story",
+  "description": "A test-only story, AI-STLC flow.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "start tests"
+  }
+}

@@ -3,21 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QualiZeal Roadside Assistant</title>
+  <title>QualiZeal Assistant</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="top">
     <span class="brand">Quali<span class="brand-accent">Zeal</span></span>
-    <span class="product">Roadside Assistant</span>
-    <span class="tagline">Demo app</span>
+    <span class="product">Assistant</span>
   </header>
   <main class="panel">
     <section class="chat" aria-label="Conversation">
       <ol id="messages" class="messages" aria-live="polite"></ol>
       <form id="ask-form" class="ask">
         <label for="question" class="visually-hidden">Your question</label>
-        <input id="question" name="question" autocomplete="off" placeholder="What happened?">
+        <input id="question" name="question" autocomplete="off" placeholder="Ask a question, or press the microphone and speak">
         <button id="mic" type="button" class="icon" aria-label="Speak your question" title="Speak your question">&#127908;</button>
         <button id="ask" type="submit">Ask</button>
         <button id="clear" type="button" class="icon" aria-label="Clear conversation" title="Clear conversation" disabled>Clear conversation</button>
@@ -27,10 +26,7 @@
       </div>
     </section>
     <aside class="side">
-      <h2>Roadside</h2>
-      <button class="suggestion" type="button">What if I am locked out of my car?</button>
-      <button class="suggestion" type="button">Who decides which service is sent?</button>
-      <h2>How this was built</h2>
+      <h2>Try</h2>
       <button class="suggestion" type="button">What are the tool tiers?</button>
       <button class="suggestion" type="button">Who approves a gate?</button>
       <button class="suggestion" type="button">How are credits kept low?</button>

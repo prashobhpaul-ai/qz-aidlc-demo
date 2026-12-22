@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "10 Approve Gate 2",
+  "description": "A person approves the change.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "APPROVE G2"
+  }
+}

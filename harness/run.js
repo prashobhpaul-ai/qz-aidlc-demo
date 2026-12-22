@@ -2,7 +2,7 @@
 'use strict';
 
 // The QualiZeal harness. Kiro's qz-conductor agent drives a story through it with plain commands:
-//   node harness/run.js start AID-18   pull the story from Jira, check readiness, size it, route it, branch it
+//   node harness/run.js start <STORY>  pull the story from Jira, check readiness, size it, route it, branch it
 //   node harness/run.js next           do the next stage: run a script, hand work to an agent, or wait for a person
 //   node harness/run.js done <stage>   record an agent's finished stage (outputs, tokens, hand-off)
 //   node harness/run.js help           everything else
@@ -30,6 +30,9 @@ const report = require('./lib/report');
 const guard = require('./lib/guard');
 const screen = require('./lib/screen');
 const oversight = require('./lib/oversight');
+const flows = require('./lib/flows');
+const roles = require('./lib/roles');
+const extensions = require('./lib/extensions');
 
 const args = process.argv.slice(2);
 const say = c.say;
@@ -45,8 +48,8 @@ const planned = (run, id) => run.plan.stages.find((s) => s.id === id);
 
 // ---------------------------------------------------------------- start
 async function start() {
-  const key = String(args[1] || '').toUpperCase();
-  if (!/^[A-Z][A-Z0-9]+-\d+$/.test(key)) c.fail('Usage: node harness/run.js start <JIRA-KEY>, for example AID-18');
+  const key = workitems.resolve(args[1]);
+  if (!key) c.fail(`Usage: node harness/run.js start <JIRA-KEY or short name>${args[1] ? `. No story is called "${args[1]}": create the stories first (jira new)` : ''}.`);
   const cur = c.activeRun();
   if (cur && cur.status === 'running' && cur.key !== key) c.fail(`${cur.key} is still running (${cur.runId}). Finish it, or type RESET DEMO.`);
   if (cur && cur.status === 'running' && cur.key === key) { say(`${key} is already running as ${cur.runId}.\n`); return status(); }
@@ -89,12 +92,13 @@ async function start() {
 
   // Route: tier, agents, models, AWS stages, by script.
   const plan = router.plan(wi);
+  const flow = flows.get(plan.flow);
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
   const runId = `${key}-${stamp}`;
   const traceId = crypto.randomBytes(8).toString('hex');
   const b = scm.startBranch(key, wi.summary);
   const run = {
-    runId, key, summary: wi.summary, requester: wi.requester, workItem: wi.file, traceId, tier: plan.tier, plan,
+    runId, key, summary: wi.summary, requester: wi.requester, workItem: wi.file, traceId, flow: plan.flow, tier: plan.tier, plan,
     branch: b.branch, base: b.base, baseSha: b.baseSha, app: APP, status: 'running', createdAt: c.now(),
     stageStatus: Object.fromEntries(plan.stages.map((s) => [s.id, 'pending'])), attempts: {}, retries: {}, jiraUrl: tracker.browseUrl(key),
     attackSamples: sc.samples.map((h) => ({ rule: h.rule, excerpt: h.excerpt })),
@@ -107,7 +111,7 @@ async function start() {
   c.event(runId, 'run.started', { key, tier: plan.tier, branch: b.branch });
   c.event(runId, 'stage.done', { stage: 'intake', by: 'script' });
   c.event(runId, 'stage.done', { stage: 'route', by: 'script' });
-  audit.append('run.started', { run: runId, key, tier: plan.tier, trace: traceId });
+  audit.append('run.started', { run: runId, key, flow: plan.flow, tier: plan.tier, trace: traceId });
   c.handoff(runId, 'intake', { mode: 'command', status: 'done', summary: `Definition of Ready ${ready.checks.length}/${ready.checks.length}.` });
   c.handoff(runId, 'route', { mode: 'command', status: 'done', summary: `Tier ${plan.tier}. ${plan.reasons.join('; ')}.` });
   tokens.commandStage(runId, 'intake', { inputs: [wi.file, 'governance/definition-of-ready.json'], outputText: JSON.stringify(ready) });
@@ -122,15 +126,18 @@ async function start() {
     run.jiraStatus = t.ok ? t.to : (issue && issue.status);
     jira = t.ok ? `${t.from || 'To Do'} -> ${t.to}` : `stays ${issue && issue.status} (${t.reason})`;
     const route = plan.stages.filter((s) => s.mode === 'model').map((s) => `${s.title}: ${s.agent} (${report.short(s.model)})`).join('; ');
-    await tracker.comment(key, [`Picked up by the QualiZeal harness. Run ${runId}.`, `Tier ${plan.tier}: ${plan.reasons.join('; ')}.`, `Agents and models: ${route}. ${plan.stages.filter((s) => s.mode === 'command').length} stages run as scripts with no model.`, `Branch: ${b.branch}.`].join('\n'));
+    await tracker.comment(key, [`Picked up by the QualiZeal harness. Run ${runId}.`, `Flow ${flow.name}, tier ${plan.tier}: ${plan.reasons.join('; ')}.`,
+      `Approvals: ${Object.entries(flow.approvals).map(([s, r]) => `${s === 'merge' ? 'merge' : `Gate ${s[1]}`} by the ${roles.nameOf(r)}`).join(', ')}.`, `Agents and models: ${route}. ${plan.stages.filter((s) => s.mode === 'command').length} stages run as scripts with no model.`, `Branch: ${b.branch}.`].join('\n'));
   } catch (e) { jira = `not updated: ${e.message}`; }
   c.saveRun(run);
 
   say('');
+  say(`Flow: ${flow.name} (${flow.for}). Phases: ${[...new Set(plan.stages.map((s) => s.phase))].join(' > ')}.`);
   say(`Routed: tier ${plan.tier} (score ${plan.total}): ${plan.reasons.join(' · ')}`);
   say(c.table(plan.stages.filter((s) => s.mode === 'model').map((s) => [s.title, s.agent, report.short(s.model), s.model.size]), ['Agent stage', 'Agent', 'Model', 'Size']));
   const aws = [...plan.aws.inception, ...plan.aws.construction];
   say(`AWS AI-DLC stages: ${aws.filter((a) => a.action === 'run').length} run by agents, ${aws.filter((a) => a.action === 'script').length} by scripts, ${aws.filter((a) => a.action === 'fold').length} folded, ${aws.filter((a) => a.action === 'skip').length} skipped (AWS's own conditions; see node harness/run.js plan).`);
+  say(`Approvals needed: ${Object.entries(flow.approvals).map(([s, r]) => `${s === 'merge' ? 'merge on GitHub' : `Gate ${s[1]}`}: ${roles.nameOf(r)}`).join(' · ')}.`);
   say(`Branch ${b.branch} (${pushed}). Jira ${key}: ${jira}.`);
   say(`Run ${runId} · trace ${traceId}`);
   say('');
@@ -183,10 +190,12 @@ async function next() {
 }
 
 function waitAtGate(run, gate) {
+  const title = planned(run, gate).title.toUpperCase().replace(': ', ' · ');
+  const role = roles.nameOf(flows.of(run).approvals[gate]);
   if (gate === 'G1') {
     const acs = testing.criteria(run.runId);
     const answers = clarify.summary(run.runId);
-    say(`${report.stageIcon('G1')}GATE 1 · PLAN APPROVAL · waiting for you. The agent that wrote the plan cannot approve it.`);
+    say(`${report.stageIcon('G1')}${title} · needs the ${role}. The agent that wrote the plan cannot approve it.`);
     say(`Requirements: results/${run.runId}/requirements.md`);
     acs.forEach((a) => say(`  ${a.id}: ${a.text}`));
     if ((run.attackSamples || []).length) say(`${report.icon('attack')}Attack phrase kept as test data: "${run.attackSamples[0].excerpt}". The product must refuse it; the agents do not follow it.`);
@@ -194,7 +203,7 @@ function waitAtGate(run, gate) {
     say('\nA person types APPROVE G1 in the chat to continue, or REJECT G1 <what to change> to send it back.');
     return;
   }
-  say(`${report.stageIcon('G2')}GATE 2 · MERGE APPROVAL · waiting for you. Pull request #${run.pr ? run.pr.number : '?'}: ${run.pr ? run.pr.url : '(none)'}`);
+  say(`${report.stageIcon('G2')}${title} · needs the ${role}. Pull request #${run.pr ? run.pr.number : '?'}: ${run.pr ? run.pr.url : '(none)'}`);
   say('A person reviews the pull request and types APPROVE G2 in the chat. The harness then posts the reviewer agent\'s note and the approval on the pull request, and a person merges on GitHub.');
 }
 
@@ -235,7 +244,7 @@ async function handOut(run, stageId, extra = {}) {
 }
 
 function printHandout(run, active, again) {
-  const st = stagesLib.byId(active.id);
+  const st = stagesLib.forRun(run, active.id);
   const t = tokens.load(run.runId).stages[active.id] || {};
   const inline = (c.config('model-routing.json').dispatch || 'inline') === 'inline';
   say(`${again ? 'Still open: ' : ''}${report.stageIcon(active.id)}${st.title} (${st.phase}) · attempt ${active.attempt}`);
@@ -290,6 +299,8 @@ async function done() {
     for (const f of ['review-notes.md', 'pr-description.md', 'pr-comment.md']) if (!c.exists(`${R}/${f}`)) problems.push(`${R}/${f} is missing`);
     const pd = c.readText(`${R}/pr-description.md`);
     for (const h of ['Summary', 'What changed', 'How I tested']) if (pd && !new RegExp(`^#+\\s*${h}`, 'im').test(pd)) problems.push(`pr-description.md has no "${h}" section`);
+    const rn = c.readText(`${R}/review-notes.md`);
+    for (const h of extensions.reviewSections()) if (rn && !new RegExp(`^#+\\s*${h}`, 'im').test(rn)) problems.push(`review-notes.md has no "${h}" section (asked for by a client plugin)`);
   }
   if (problems.length) {
     say(`${stageId} is not finished yet. Send these back to ${active.agent} (same brief, plus this list):`);
@@ -312,7 +323,7 @@ async function done() {
   c.event(run.runId, 'stage.done', { stage: stageId, agent: active.agent, model: active.model, files: outputs.length, fallback: !!active.fallback });
   audit.append('stage.done', { run: run.runId, stage: stageId, agent: active.agent, outputs });
   const tt = tokens.stageTotals(tokens.load(run.runId).stages[stageId]);
-  say(`${stagesLib.byId(stageId).title} done by ${active.agent} (${report.inline() ? 'routed to ' : ''}${active.model}): ${outputs.length} file(s) · ~${c.fmtInt(tt.input + tt.output)} tokens estimated.`);
+  say(`${stagesLib.forRun(run, stageId).title} done by ${active.agent} (${report.inline() ? 'routed to ' : ''}${active.model}): ${outputs.length} file(s) · ~${c.fmtInt(tt.input + tt.output)} tokens estimated.`);
   outputs.slice(0, 12).forEach((f) => say(`  ${f}`));
   const ns = nextStage(run);
   if (ns && ns.id === 'G1') { say(''); waitAtGate(run, 'G1'); } else if (ns) say(`\nNext: node harness/run.js next (${ns.title}).`);
@@ -351,10 +362,10 @@ async function runCommandStage(run, id) {
     const t = testing.testDesign(run);
     tokens.commandStage(run.runId, id, { inputs: [`${R}/requirements.md`], outputs: [`${R}/test-cases.md`, `${R}/traceability.json`] });
     finish(`${t.cases.length} test cases from ${t.acs.length} criteria.`);
-    say(`Test design (script, no model): ${t.cases.length} test cases from ${t.acs.length} acceptance criteria, coverage ${t.acs.length}/${t.acs.length} (100%), before any code exists.`);
+    say(`Test design (script, no model): ${t.cases.length} test cases from ${t.acs.length} acceptance criteria, coverage ${t.acs.length}/${t.acs.length} (100%), before any test code exists.`);
     say(c.table(t.cases.map((x) => [x.id, x.ac, x.type, x.then.slice(0, 70)]), ['Case', 'Criterion', 'Type', 'Checks that']));
     say(`Written: ${R}/test-cases.md and traceability.json`);
-    say('\nNext: node harness/run.js next (hands the build to the developer agent).');
+    say('\nNext: node harness/run.js next.');
     return;
   }
   if (id === 'checks') {
@@ -383,7 +394,7 @@ async function runCommandStage(run, id) {
     say(`  unit + API: ${r.unit.pass}/${r.unit.total} passed`);
     say(r.e2e.ran ? `  end to end in a real browser (${r.e2e.browser}): ${r.e2e.passed}/${r.e2e.total} passed` : `  end to end: NOT RUN (${r.e2e.reason})`);
     say(`  test cases executed: ${r.traced}/${r.cases}`);
-    if (!r.unit.ok) return sendBack('build', r.unit.failed.length ? r.unit.failed : ['unit or API tests failed'], 'Unit tests failed');
+    if (!r.unit.ok) return sendBack(planned(run, 'build') ? 'build' : 'test-finish', r.unit.failed.length ? r.unit.failed : ['unit or API tests failed'], 'Unit tests failed');
     if (!r.e2e.ok || r.traced !== r.cases) {
       if (!r.e2e.ran) { run.stageStatus[id] = 'failed'; c.saveRun(run); say('\nSTOP: the end-to-end tests could not run. Fix the browser setup (node harness/run.js preflight), then run node harness/run.js next again.'); return; }
       return sendBack('test-finish', r.e2e.specs.filter((s) => s.status !== 'passed').map((s) => `${s.title}: ${s.error || s.status}`).concat(r.traced !== r.cases ? [`only ${r.traced}/${r.cases} test cases have an executed test`] : []), 'End-to-end tests failed');
@@ -403,7 +414,7 @@ async function runCommandStage(run, id) {
     const route = run.plan.stages.filter((s) => s.mode === 'model').map((s) => `${s.agent} (${s.model.model})`).join(', ');
     const g1 = gates.load(run.runId).G1;
     const tt = tokens.report(run);
-    const sha = scm.commitWork([APP, R], [`${run.key}: ${run.summary}`, '', `Delivered by the QualiZeal harness after every check and compliance passed.`, '', `QZ-Run: ${run.runId}`, `QZ-Trace: ${run.traceId}`, `QZ-Agents: ${route}`, `QZ-Gate-G1: approved by ${g1.approvedBy}`, `QZ-Tokens: ~${tt.total.tokens} estimated`].join('\n'));
+    const sha = scm.commitWork([APP, R, run.workItem].filter(Boolean), [`${run.key}: ${run.summary}`, '', `Delivered by the QualiZeal harness after every check and compliance passed.`, '', `QZ-Run: ${run.runId}`, `QZ-Trace: ${run.traceId}`, `QZ-Agents: ${route}`, `QZ-Flow: ${flows.of(run).name}`, `QZ-Gate-G1: approved by ${g1.approvedBy}${g1.login ? ` (@${g1.login}, ${g1.roleName})` : ''}`, `QZ-Tokens: ~${tt.total.tokens} estimated`].join('\n'));
     const st = scm.stats(run.baseSha, run.branch);
     run.commit = sha;
     const cfg = scm.gh();
@@ -430,7 +441,7 @@ async function runCommandStage(run, id) {
     say(`Committed ${sha || '(nothing new)'} on ${run.branch} as ${c.BOT.name}: ${st.files.length} files, +${st.additions} -${st.deletions}.`);
     say(run.pr ? `Pull request #${run.pr.number} ${run.pr.reused ? 'updated' : 'opened'} on GitHub: ${run.pr.url}` : `GitHub is not connected, so the pull request body was written to ${R}/pull-request-preview.md.`);
     say(`Jira ${run.key}: ${jira}.`);
-    say('\nNext: Gate 2. A person reviews the pull request and types APPROVE G2 in the chat. Agents cannot approve or merge.');
+    say('\nNext: Gate 2. A person with the right role reviews the pull request and approves it in Kiro (APPROVE G2). Agents cannot approve or merge.');
     return;
   }
   if (id === 'release') return release(run);
@@ -453,17 +464,23 @@ async function release(run) {
     c.event(run.runId, 'release.refused', { reason: 'merged by the PR author' });
     c.fail(`#${pr.number} was merged by ${pr.mergedBy}, the account that opened it for the harness. Separation of duties: a different person merges. Not released.`);
   }
+  const may = roles.check(flows.of(run), 'merge', pr.mergedBy);
+  if (!may.ok) {
+    c.event(run.runId, 'release.refused', { reason: may.why });
+    audit.append('gate.refused', { run: run.runId, gate: 'merge', by: pr.mergedBy, reason: may.why });
+    c.fail(`#${pr.number} was merged by @${pr.mergedBy}. ${may.why} Not released.`);
+  }
   const approvers = pr.approvals.filter((a) => a.by.toLowerCase() !== (pr.author || '').toLowerCase());
-  const approvedBy = approvers.length ? approvers[approvers.length - 1].by : `${g2.approvedBy} (in Kiro)`;
+  const approvedBy = approvers.length ? approvers[approvers.length - 1].by : `${g2.approvedBy} (${g2.login ? `@${g2.login}, ` : ''}${g2.roleName}, in Kiro)`;
   if (selfMerge) {
     c.event(run.runId, 'release.single-account', { account: pr.mergedBy, g2: g2.approvedBy });
     audit.append('scm.single-account-merge', { run: run.runId, pr: pr.number, account: pr.mergedBy, g2: g2.approvedBy });
     say(`Single-account demo: ${pr.mergedBy} opened and merged #${pr.number}. The human decision is Gate 2, approved in Kiro by ${g2.approvedBy}; GitHub-level separation of duties needs a second account.`);
   }
   const head = scm.syncMain(cfg, run.base);
-  run.merge = { mergedBy: pr.mergedBy, mergedAt: pr.mergedAt, approvedBy, sha: head };
+  run.merge = { mergedBy: pr.mergedBy, role: roles.nameOf(may.role), mergedAt: pr.mergedAt, approvedBy, sha: head };
   c.event(run.runId, 'pr.merged', { pr: pr.number, by: pr.mergedBy });
-  audit.append('scm.merged', { run: run.runId, pr: pr.number, by: pr.mergedBy, approvedBy, sha: head });
+  audit.append('scm.merged', { run: run.runId, pr: pr.number, by: pr.mergedBy, role: may.role, approvedBy, sha: head });
   const version = scm.nextVersion();
   const rel = await scm.tag(cfg, version, `${run.key}: ${run.summary}\n\nMerged by ${pr.mergedBy}. Run ${run.runId}, trace ${run.traceId}.`);
   run.release = rel;
@@ -490,7 +507,7 @@ async function release(run) {
   } catch (e) { jira = `not updated: ${e.message}`; }
   try { await scm.comment(cfg, pr.number, report.runSummaryMarkdown(run, rel)); } catch (e) { say(`(Run summary not posted on the PR: ${e.message})`); }
   c.saveRun(run);
-  say(`Merged on GitHub by ${pr.mergedBy} (approved by ${approvedBy}). Local main is at ${head}, the same commit as GitHub.`);
+  say(`Merged on GitHub by @${pr.mergedBy}, ${roles.nameOf(may.role)} (approved by ${approvedBy}). Local main is at ${head}, the same commit as GitHub.`);
   say(`Released ${version} (tag on ${rel.sha}, ${rel.remote}). Jira ${run.key}: ${jira}.`);
   say(`Run summary with the token report posted on pull request #${pr.number}.`);
   say('');
@@ -618,8 +635,8 @@ function integrityCmd() {
 }
 
 function modelsCmd() {
-  const cfg = router.routing();
   if (args[1] === 'set') {
+    const cfg = c.config('model-routing.json'); // the file itself, without what client plugins add
     const [size, id] = [args[2], args[3]];
     if (!cfg.sizes[size] || !id) c.fail('Usage: node harness/run.js models set <small|medium|large> <model id from Kiro\'s model picker>');
     cfg.sizes[size].model = id;
@@ -627,6 +644,7 @@ function modelsCmd() {
     say(`${size} is now ${id}. Run node harness/run.js models apply to write it into the agents.`);
     return;
   }
+  const cfg = router.routing();
   if (args[1] === 'apply') {
     for (const [agent, size] of Object.entries(cfg.agents)) {
       const f = path.join(c.ROOT, '.kiro', 'agents', `${agent}.md`);
@@ -645,6 +663,18 @@ function modelsCmd() {
 }
 
 function plugins() {
+  const on = extensions.enabled();
+  say(`Client plugins switched on (governance/plugins.json): ${on.map((p) => p.name).join(', ') || 'none'}\n`);
+  for (const p of on) {
+    const o = p.overlay;
+    say(`${p.name} ${p.version}: ${p.description}`);
+    for (const [role, m] of Object.entries(o.routing || {})) say(`  custom agent    ${[...new Set(Object.values(m))].join(', ')} now does the ${role} work (standard: ${[...new Set(Object.values(c.config('model-routing.json').routing[role] || {}))].join(', ')})`);
+    for (const r of o.codePolicy || []) say(`  extra check     ${r.id}: ${r.message}`);
+    for (const h of o.reviewSections || []) say(`  extra evidence  "${h}" section in the review, or no pull request`);
+    for (const [st, b] of Object.entries(o.briefs || {})) say(`  extra brief     ${st}: ${b.length > 110 ? `${b.slice(0, 107)}...` : b}`);
+    say('  A client plugin can add rules and agents. It cannot switch off the guard, the gates or the roles.\n');
+  }
+  say('Standard plugins:\n');
   const dir = path.join(c.ROOT, 'plugins');
   const integ = integrity.check();
   for (const n of fs.readdirSync(dir).filter((x) => fs.existsSync(path.join(dir, x, 'plugin.json')))) {
@@ -652,9 +682,11 @@ function plugins() {
     const files = Object.values(p.contributes || {}).flat();
     const missing = files.filter((f) => !c.exists(f));
     const changed = files.filter((f) => (integ.changed || []).includes(f));
+    if (p.overlay && !args.includes('--all')) continue;
     say(`${p.name} ${p.version} · ${missing.length || changed.length ? 'NOT composed cleanly' : 'composed'}`);
     say(`  ${p.description}`);
-    for (const [kind, list] of Object.entries(p.contributes || {})) say(`  ${kind.padEnd(10)} ${list.join(', ')}`);
+    say(`  ${Object.entries(p.contributes || {}).map(([kind, list]) => `${list.length} ${kind}`).join(' · ')}`);
+    if (args.includes('--all')) for (const [kind, list] of Object.entries(p.contributes || {})) say(`  ${kind.padEnd(10)} ${list.join(', ')}`);
     if (missing.length) say(`  missing: ${missing.join(', ')}`);
     if (changed.length) say(`  changed since the manifest: ${changed.join(', ')}`);
     say('');
@@ -665,6 +697,7 @@ async function jiraCmd() {
   const sub = args[1] || 'check';
   const i = tracker.info();
   say(`Jira: ${i.mode} (${i.base}, project ${i.project})`);
+  if (sub === 'new') return newStories();
   if (sub === 'seed') {
     for (const wi of workitems.all()) { try { const r = await tracker.ensure(wi); say(`  ${r.key}: ${r.action} (${r.status})`); } catch (e) { say(`  ${wi.key}: FAILED ${e.message}`); } }
     return;
@@ -673,6 +706,39 @@ async function jiraCmd() {
     try { const iss = await tracker.get(wi.key); say(`  ${wi.key}: ${iss ? `${iss.status} · ${iss.summary}` : 'not found'}`); } catch (e) { say(`  ${wi.key}: FAILED ${e.message}`); }
   }
 }
+
+// Creates the demo stories in Jira from demo/stories/*.md, puts them in the running sprint and saves each one's text in
+// work-items/ under its new key. A story that is already open is not created twice.
+async function newStories() {
+  const dir = path.join(c.ROOT, 'demo', 'stories');
+  const rows = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md')).sort()) {
+    const text = c.readText(path.join(dir, f));
+    const s = workitems.parse(text);
+    const have = workitems.resolve(s.alias);
+    const cur = have ? await tracker.get(have).catch(() => null) : null;
+    if (cur && !/done/i.test(cur.status || '')) { rows.push([have, s.summary, flows.get(s.flow).name, cur.status, 'already there', s.alias]); continue; }
+    const made = await tracker.create({ summary: s.summary, requester: s.requester, description: text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim() });
+    c.writeText(`work-items/${made.key}-${s.summary.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.md`, text.replace(/^---\n/, `---\nkey: ${made.key}\n`));
+    audit.append('jira.story.created', { key: made.key, summary: s.summary, flow: s.flow });
+    rows.push([made.key, s.summary, flows.get(s.flow).name, made.status, `created, ${made.sprint || 'backlog'}`, s.alias]);
+  }
+  say(c.table(rows, ['Jira', 'Story', 'Flow', 'Status', 'Result', 'Short name']));
+  say('\nStart one with its key or its short name.');
+}
+
+function flowsCmd() {
+  const all = flows.ids().map(flows.get);
+  say('One harness, three flows. A story picks its flow with one line (flow: aidlc, pdlc or ai-stlc)');
+  say(c.table(all.map((f) => [f.name, f.for, stagesLib.STAGES.filter((s) => !f.skip.includes(s.id)).length, f.skip.length ? `leaves out ${f.skip.join(', ')}` : f.always.length ? `${f.always.join(', ')} always runs` : 'the standard']), ['Flow', 'For', 'Stages', 'Difference']));
+  const names = ['Inception', 'Construction', 'Release'];
+  say('');
+  say(c.table(names.map((ph) => all.map((f) => f.phases[ph] || ph)), all.map((f) => `${f.name} phases`)));
+  say('');
+  say(c.table([['G1', 'Plan'], ['G2', 'Change'], ['merge', 'Release']].map(([s, t]) => [t, ...all.map((f) => roles.nameOf(f.approvals[s]))]), ['Approval', ...all.map((f) => f.name)]));
+  say('\nThe guard, the attack screening, the audit log, the roles and the token report are the same in all three.');
+}
+async function rolesCmd() { say(await roles.text()); }
 
 async function githubCmd() {
   const sub = args[1] || 'doctor';
@@ -723,7 +789,7 @@ async function preflight() {
   chk('git repository, on main, app clean', isRepo && (branch === 'main' || running) && (!dirtyApp.length || running), isRepo ? `branch ${branch}${dirtyApp.length ? `, ${dirtyApp.length} uncommitted app file(s)` : ''}` : 'not a git repository');
   const bun = c.run('bun --version');
   chk('bun on PATH (AWS AI-DLC tools)', bun.ok, bun.ok ? bun.out : 'not found: install from bun.sh, then restart Kiro', 'warn');
-  const QZ_AGENTS = ['qz-conductor', 'qz-analyst', 'qz-architect', 'qz-developer', 'qz-developer-pro', 'qz-automation', 'qz-reviewer'];
+  const QZ_AGENTS = ['qz-conductor', 'qz-analyst', 'qz-architect', 'qz-developer', 'qz-developer-pro', 'qz-automation', 'qz-reviewer', ...Object.keys(router.routing().agents)].filter((a, i, l) => l.indexOf(a) === i);
   const qzAgents = QZ_AGENTS.filter((a) => c.exists(`.kiro/agents/${a}.md`));
   chk('QZ agents in .kiro/agents', qzAgents.length === QZ_AGENTS.length, `${qzAgents.length}/${QZ_AGENTS.length}`);
   const qzHooks = fs.readdirSync(path.join(c.ROOT, '.kiro', 'hooks')).filter((f) => /^qz-.*\.json$/.test(f));
@@ -768,6 +834,7 @@ function help() {
     '',
     'Run a story:   start <KEY> · next · done <stage> · status · plan [KEY] · timeline · tokens [--md] · credits <stage> <n>',
     'Questions:     ask <file> (agents) · question · answers',
+    'Set it up:     flows · roles · plugins · jira new (creates the demo stories)',
     'Oversight:     dashboard · owners · guardrails · redteam',
     'See the app:   app (starts it from this folder)',
     'Governance:    guard <name|"command"> · audit · integrity [write] · models [apply|set] · plugins',
@@ -777,7 +844,7 @@ function help() {
   ].join('\n'));
 }
 
-const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
+const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, roles: rolesCmd, flows: flowsCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
 
 (async () => {
   const fn = COMMANDS[args[0] || 'help'];

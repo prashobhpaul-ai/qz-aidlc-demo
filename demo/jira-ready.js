@@ -20,7 +20,7 @@ const workitems = require('../harness/lib/workitems');
   for (const wi of workitems.all()) {
     try {
       const want = wi.labels.includes('done') ? 'Done' : 'To Do';
-      if (want === 'Done') {
+      if (want === 'Done' || wi.alias) { // a story made live by "jira new" that was finished stays finished
         const now = await tracker.get(wi.key).catch(() => null);
         if (now && now.status === 'Done') { say(`  ${wi.key}: Done · left as it is`); continue; }
       }

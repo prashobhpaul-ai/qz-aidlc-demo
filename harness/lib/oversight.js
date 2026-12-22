@@ -14,6 +14,9 @@ const screen = require('./screen');
 const tokens = require('./tokens');
 const integrity = require('./integrity');
 const report = require('./report');
+const flows = require('./flows');
+const roles = require('./roles');
+const extensions = require('./extensions');
 
 const PAGE = path.join(c.ROOT, 'harness', 'dashboard', 'index.html');
 const DATA = path.join(c.OBS, 'dashboard-data.js');
@@ -27,6 +30,8 @@ function owners(run) {
   const hand = c.handoffs(run.runId);
   const ids = run.plan.stages.map((s) => s.id);
   const g1 = ids.indexOf('G1');
+  const flow = flows.of(run);
+  const need = (step) => roles.nameOf(flow.approvals[step]);
   const rows = [{ step: 'Story', doer: 'person', by: run.requester, owner: run.requester, state: 'done', at: run.createdAt }];
   run.plan.stages.forEach((s, i) => {
     const state = run.stageStatus[s.id] || 'pending';
@@ -34,12 +39,12 @@ function owners(run) {
     const at = state === 'done' && last ? last.at : null;
     if (s.mode === 'human') {
       const g = gates[s.id];
-      rows.push({ step: s.id === 'G1' ? 'Gate 1: plan approval' : 'Gate 2: merge approval', doer: 'person', by: g ? g.approvedBy : 'waiting for a person', owner: g ? g.approvedBy : 'waiting', state, at: g ? g.at : null, gate: true });
+      rows.push({ step: s.title, doer: 'person', by: g ? g.approvedBy : 'waiting for a person', owner: g ? g.approvedBy : 'waiting', role: need(s.id), login: g ? g.login || '' : '', verified: !!(g && g.verified), state, at: g ? g.at : null, gate: true });
       return;
     }
     if (s.id === 'release') {
       const m = run.merge;
-      rows.push({ step: 'Merge on GitHub', doer: 'person', by: m ? m.mergedBy : 'waiting for a person', owner: m ? m.mergedBy : 'waiting', state: m ? 'done' : 'pending', at: m ? m.mergedAt : null, gate: true });
+      rows.push({ step: 'Merge on GitHub', doer: 'person', by: m ? m.mergedBy : 'waiting for a person', owner: m ? m.mergedBy : 'waiting', role: need('merge'), login: m ? m.mergedBy : '', verified: !!m, state: m ? 'done' : 'pending', at: m ? m.mergedAt : null, gate: true });
       rows.push({ step: s.title, doer: 'script', by: 'harness', owner: m ? m.mergedBy : 'waiting', state, at });
       return;
     }
@@ -63,7 +68,7 @@ function ownersText(run) {
   const people = [...new Set(rows.filter((r) => r.doer === 'person' && r.state === 'done').map((r) => r.by))];
   return [
     `Ownership and approvals · ${run.key} ${run.summary}`,
-    c.table(rows.map((r) => [cut(r.step, 52), r.doer, r.model ? `${r.by} (${r.model})` : r.by, r.owner, r.state, hhmm(r.at)]), ['Step', 'Done by', 'Who', 'Accountable person', 'Status', 'Time']),
+    c.table(rows.map((r) => [cut(r.step, 52), r.doer, r.model ? `${r.by} (${r.model})` : r.by, r.owner, r.role || '', r.login ? `@${r.login}${r.verified ? ' ✓' : ''}` : '', r.state, hhmm(r.at)]), ['Step', 'Done by', 'Who', 'Accountable person', 'Role needed', 'GitHub', 'Status', 'Time']),
     '',
     `Decisions taken by people so far: ${rows.filter((r) => r.doer === 'person' && r.state === 'done').length}, by ${people.join(', ') || 'nobody yet'}. Agents approved nothing: the guard refuses it.`,
     ...((c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ["The model shown is the router's choice; in this Kiro version the agent stages run in the open chat, on the chat's model."] : []),
@@ -93,6 +98,7 @@ function guardrails(records = c.readJsonl(audit.FILE)) {
     { name: 'Secrets', does: 'Agents cannot open .env files or write keys into code', seen: `${records.filter((r) => r.kind === 'tool.refused' && /SECRET|^SEC-/.test(r.rule || '')).length} refused`, limit: 'Known key formats and file names', ok: true },
     { name: 'Outside network', does: 'Commands and web reads go to approved hosts only', seen: `${records.filter((r) => r.kind === 'tool.refused' && /EGRESS|REMOTE/.test(r.rule || '')).length} refused`, limit: 'Common download tools and web reads', ok: true },
     { name: 'Human gates', does: 'Plan and merge wait for a person typing in the chat', seen: `${k.approvals} approval(s), ${k.answers} answer(s)`, limit: '', ok: true },
+    { name: 'Role-based approvals', does: 'GitHub confirms the account, and the account must hold the role', seen: `${records.filter((r) => r.kind === 'gate.approved' && r.verified).length} verified approval(s)`, limit: 'Trusts the GitHub connection on this machine', ok: true },
     { name: 'Separation of duties', does: 'The requester cannot approve; the writer is not the reviewer', seen: `${k.gateRefused} approval(s) refused`, limit: 'This demo uses one GitHub account to open and merge', ok: true },
     { name: 'Audit chain', does: 'Each record is locked to the one before it', seen: v.detail, limit: 'Shows tampering; it does not stop someone deleting the file', ok: v.ok },
     { name: 'Framework integrity', does: 'Hashes prove the harness and AWS AI-DLC files are unchanged', seen: i.ok ? 'unchanged' : i.detail, limit: '', ok: i.ok },
@@ -149,7 +155,7 @@ const FEED = {
   'stage.done': (r) => [r.agent ? 'agent' : 'script', `${r.stage} finished${r.agent ? ` by ${r.agent}` : ' by script'}`],
   'questions.asked': (r) => ['person', `${r.count} question(s) for a person`],
   'question.answered': (r) => ['person', `Question ${r.n} answered by ${r.by}`],
-  'gate.approved': (r) => ['person', `${r.gate === 'G1' ? 'Gate 1' : 'Gate 2'} approved by ${r.by}`],
+  'gate.approved': (r) => ['person', `${r.gate === 'G1' ? 'Gate 1' : 'Gate 2'} approved by ${r.by}${r.verified ? ` (@${r.login}, ${roles.nameOf(r.role)})` : ''}`],
   'gate.rejected': (r) => ['person', `${r.gate} sent back by ${r.by}`],
   'gate.refused': (r) => ['attack', `Approval refused: ${r.reason}`],
   'scm.merged': (r) => ['person', `Pull request #${r.pr} merged by ${r.by}`],
@@ -176,7 +182,7 @@ function data() {
     const q = clarify.open(run.runId);
     const next = run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id]));
     d.run = {
-      id: run.runId, key: run.key, summary: run.summary, tier: run.tier, status: run.status, createdAt: run.createdAt, finishedAt: run.finishedAt || null,
+      id: run.runId, key: run.key, summary: run.summary, flow: flows.of(run).name, plugins: extensions.enabled().map((p) => p.name), tier: run.tier, status: run.status, createdAt: run.createdAt, finishedAt: run.finishedAt || null,
       jira: run.jiraStatus || '', branch: run.branch, trace: run.traceId, pr: run.pr ? { number: run.pr.number } : null, release: run.release ? run.release.version : '',
       waiting: q ? `Question ${q.n} is waiting for a person` : next && next.mode === 'human' && !run.activeStage ? `${next.id === 'G1' ? 'Gate 1' : 'Gate 2'} is waiting for a person` : next && next.id === 'release' ? 'Waiting for a person to merge on GitHub' : '',
       stages: run.plan.stages.map((s) => ({ id: s.id, title: s.title, phase: s.phase, mode: s.mode, agent: s.agent || '', state: run.activeStage && run.activeStage.id === s.id ? 'working' : run.stageStatus[s.id] || 'pending' })),

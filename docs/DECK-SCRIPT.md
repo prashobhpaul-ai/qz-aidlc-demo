@@ -67,4 +67,4 @@ Two honest notes. These are estimates: the harness measures every text it hands 
 
 - Tokens: `node harness/run.js tokens` after a rehearsal run of AID-5 (tier S). Totals vary a little between runs.
 - The four levers and their shares: the "Where the saving came from" table in the same report.
-- "8 of 14 stages as scripts", "7 checks", "7 compliance checks", "4 hooks", "7 custom agents", "5 plugins": counted in the repository (`node harness/run.js tour`).
+- "8 of 14 stages as scripts", "9 checks", "7 compliance checks", "4 hooks", "7 custom agents", "5 plugins": counted in the repository (`node harness/run.js tour`).

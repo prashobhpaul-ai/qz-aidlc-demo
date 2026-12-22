@@ -1,3 +1,4 @@
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
 // Browser speech: read answers aloud (speechSynthesis) and take a spoken question (SpeechRecognition).
 
 export function canSpeak() {

@@ -93,7 +93,15 @@ The compliance stage runs 7 checks. A failure stops the pull request.
 6. Policy held: no secrets or policy hits in the change. Guard refusals are counted.
 7. Separation of duties held.
 
-Before compliance, the scripted checks have already run: format, lint, secrets, unit and API tests, coverage of at least 80%, every acceptance criterion traced to a test case, and a policy scan of the added lines. The end-to-end tests run in a real browser against the acceptance criteria.
+Before compliance, the scripted checks have already run: format, lint, secrets, unit and API tests, coverage of at least 80%, every acceptance criterion traced to a test case, a policy scan of the added lines, the owner line and a real run of every script. The end-to-end tests run in a real browser against the acceptance criteria.
+
+### Who wrote it, on line 1
+
+Line 1 of every code file a run writes or changes is a comment in that language's own style, for example `// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:30:00 +05:30` in JavaScript and Java or `# Owner: ...` in Python. The harness writes it, not the agent, and moves the time only when the file's content changes. The owner's name and the comment style per language are in `governance/languages.json`. A file that needs another line first (`#!`, `<?php`, `<?xml`) gets it on the next line. GitHub checks it again on the pull request. JSON has no comments, so data files carry none.
+
+### Every script runs before the pull request
+
+Server code is loaded in Node, browser code is opened in a real browser with zero errors allowed, each unit and API test file runs on its own, and each end-to-end spec must pass with no script error in the page. Python, Java, shell, PHP, Ruby and Go are checked with their own compiler or parser. A language without a check fails until someone adds one. The result per script is in `test-results.md`. This finds scripts that do not run; it does not prove that the logic is right, which is what the tests and the reviewer are for.
 
 ## Framework integrity
 

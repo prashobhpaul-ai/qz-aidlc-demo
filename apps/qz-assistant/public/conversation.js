@@ -1,3 +1,4 @@
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
 // Conversation state for the assistant. No DOM here, so it can be unit tested with node:test.
 
 export const WELCOME = 'Hello. Ask me about AI-DLC, the harness, approval gates, or how this demo keeps credits low.';

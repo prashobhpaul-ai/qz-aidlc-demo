@@ -1,3 +1,5 @@
+<img src="docs/brand/qualizeal-logo.png" alt="QualiZeal" width="260">
+
 # QualiZeal AI-DLC demo
 
 This repository runs one Jira story from **To Do** to a **merged GitHub pull request** with AWS AI-DLC (AI-Driven Development Life Cycle) doing the method and the QualiZeal harness doing the governance around it. It does this in Kiro, with custom agents, hooks and plugins, and it ships with a small app (a chat assistant) and a set of stories to show it on.
@@ -9,11 +11,12 @@ What a viewer sees, in order:
 3. A ready story ("Hand over to a person") is sized by a script. The script picks the agent and model for each stage, and the story moves to In Progress in Jira.
 4. The analyst agent asks clarifying questions one at a time, as multiple choice, and never assumes. The person approves the plan at Gate 1.
 5. The build, checks, tests and review run stage by stage. Scripts do every stage that does not need a model.
-6. The harness opens the pull request with a description the reviewer agent wrote. At Gate 2 the person approves in Kiro, and the agent's review note appears as a comment on the pull request.
-7. A person merges on GitHub. The harness tags the release, moves Jira to Done and posts a token report on the pull request: per stage, per phase, total, and against a no-harness baseline.
-8. The same harness runs a test-only story as AI-STLC, and can run a product-led one as PDLC.
-9. Every approval names the role and the GitHub account behind it. An account without the role is refused.
-10. An agent that tries to push to main is refused by the guard before the command runs, and the refusal is in the audit log.
+6. Every script the run writes, product code or test, carries its owner and the time as a comment on line 1, and is loaded, opened in a browser or run before the pull request opens.
+7. The harness opens the pull request with a description the reviewer agent wrote. At Gate 2 the person approves in Kiro, and the agent's review note appears as a comment on the pull request.
+8. A person merges on GitHub. The harness tags the release, moves Jira to Done and posts a token report on the pull request: per stage, per phase, total, and against a no-harness baseline.
+9. The same harness runs a test-only story as AI-STLC, and can run a product-led one as PDLC.
+10. Every approval names the role and the GitHub account behind it. An account without the role is refused.
+11. An agent that tries to push to main is refused by the guard before the command runs, and the refusal is in the audit log.
 
 ## What is in here
 
@@ -100,7 +103,7 @@ An approval or an answer without a reason is not recorded: the harness says what
 
 - **Token counts are estimates.** Kiro does not give token counts to scripts. The harness measures every text it hands an agent or sees an agent produce and divides by 3.8 characters per token. The billed figure is Kiro credits: read them off the chat and record them with `credits <stage> <n>`. The "cost index" compares routes using list prices; it is not a bill. See [docs/MODEL-SELECTION-AND-TOKENS.md](docs/MODEL-SELECTION-AND-TOKENS.md).
 - **Prepared fallbacks.** If a live agent overruns on a call, `node demo/fallback.js <stage>` applies a prepared output for AID-5. It is recorded as a fallback and its tokens are shown as projected, never as model work. The prepared outputs assume you answer (a) to each question.
-- **Agent stages run inline in this Kiro version.** Kiro IDE 1.0.x cannot hand work to custom sub-agents (Kiro issues #11333 and #11150). The conductor therefore does each agent stage in the chat, under that agent's instructions and file limits, on the chat's model. The router's choice of model is recorded and priced, but it is not yet what runs. Set `"dispatch": "subagent"` in `governance/model-routing.json` once Kiro fixes this.
+- **Agent stages run inline by default.** Kiro IDE 1.0.x could not hand work to custom sub-agents (Kiro issues #11333 and #11150), and the sub-agent mode is not yet proven on newer versions. The conductor therefore does each agent stage in the chat, under that agent's instructions and file limits, on the chat's model. The router's choice of model is recorded and priced, but it is not yet what runs. Set `"dispatch": "subagent"` in `governance/model-routing.json` to try it on a test story.
 - **One story at a time**, on one machine. The harness is a demo-grade engine. It is not a multi-user service.
 - **Kiro hook behaviour** is that of Kiro 1.x (hooks in `.kiro/hooks/*.json`, payload on stdin, exit 2 refuses a tool call). If a Kiro update changes that, the guard fails closed: it refuses writes, commands and hand-offs it cannot read.
 - **One GitHub account.** The harness opens the pull request with `prashobhpaul-ai`, and you merge with the same account. In Kiro the two parties are distinct: agents commit as `qualizeal-harness`, and you pass the gates by name. On GitHub, though, there is no second reviewer: GitHub does not let an account approve its own pull request, so the approval is Gate 2 in Kiro. The release records this. In production, give the harness its own bot account and set `QZ_GITHUB_SINGLE_ACCOUNT=false`; the release then refuses a merge by the account that opened the pull request.

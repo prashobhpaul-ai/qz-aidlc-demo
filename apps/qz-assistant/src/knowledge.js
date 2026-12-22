@@ -1,3 +1,4 @@
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
 'use strict';
 
 // Local retrieval over the company documents in ../knowledge: split by section, score by shared words, answer from

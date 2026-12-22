@@ -1,0 +1,26 @@
+{
+  "$comment": "How the harness signs and checks code, per language. Line 1 of every code file in a change is a comment that names the owner and the time. {file} is the script; the first command in a list whose tool is installed is used. A language with no check cannot reach a pull request until one is added here.",
+  "owner": "Prashobh",
+  "system": "Qz-AIDLC",
+  "languages": [
+    { "name": "JavaScript", "ext": [".js", ".mjs", ".cjs"], "comment": ["//"], "check": "built-in" },
+    { "name": "HTML", "ext": [".html", ".htm"], "comment": ["<!--", "-->"], "check": "built-in" },
+    { "name": "CSS", "ext": [".css"], "comment": ["/*", "*/"], "check": "built-in" },
+    { "name": "Python", "ext": [".py"], "comment": ["#"], "check": ["python3 -c \"import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1])\" \"{file}\"", "python -c \"import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1])\" \"{file}\""] },
+    { "name": "Java", "ext": [".java"], "comment": ["//"], "check": ["javac -proc:none -d \"{tmp}\" \"{file}\""] },
+    { "name": "Shell", "ext": [".sh", ".bash"], "comment": ["#"], "check": ["bash -n \"{file}\""] },
+    { "name": "PHP", "ext": [".php"], "comment": ["//"], "check": ["php -l \"{file}\""] },
+    { "name": "Ruby", "ext": [".rb"], "comment": ["#"], "check": ["ruby -c \"{file}\""] },
+    { "name": "Go", "ext": [".go"], "comment": ["//"], "check": ["gofmt -e \"{file}\""] },
+    { "name": "TypeScript", "ext": [".ts", ".tsx", ".jsx"], "comment": ["//"] },
+    { "name": "C#", "ext": [".cs"], "comment": ["//"] },
+    { "name": "Kotlin, Scala, Swift, Rust, C, C++", "ext": [".kt", ".kts", ".scala", ".swift", ".rs", ".c", ".h", ".cpp", ".hpp"], "comment": ["//"] },
+    { "name": "SQL", "ext": [".sql"], "comment": ["--"] },
+    { "name": "PowerShell", "ext": [".ps1", ".psm1"], "comment": ["#"] },
+    { "name": "Windows batch", "ext": [".bat", ".cmd"], "comment": ["REM"] },
+    { "name": "YAML, Terraform, Gherkin", "ext": [".yml", ".yaml", ".tf", ".feature"], "comment": ["#"] },
+    { "name": "XML, Vue, Svelte", "ext": [".xml", ".vue", ".svelte"], "comment": ["<!--", "-->"] },
+    { "name": "SCSS, Less", "ext": [".scss", ".less"], "comment": ["/*", "*/"] }
+  ],
+  "notCode": [".json", ".md", ".txt", ".csv", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".svg", ".woff", ".woff2", ".pdf"]
+}

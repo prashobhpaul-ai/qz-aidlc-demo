@@ -1,3 +1,4 @@
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
 import { createConversation } from './conversation.js';
 import { speak, stopSpeaking, listen } from './voice.js';
 

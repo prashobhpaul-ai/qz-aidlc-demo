@@ -11,8 +11,19 @@ const speakToggle = document.getElementById('speak');
 
 function render() {
   list.replaceChildren(
-    ...conversation.list().map((m) => {
+    ...conversation.list().map((m, i) => {
       const li = document.createElement('li');
+      if (m.kind === 'handover-card') {
+        li.className = 'message assistant handover-card';
+        const question = document.createElement('p');
+        question.className = 'handover-question';
+        question.textContent = m.question;
+        const status = document.createElement('p');
+        status.className = 'handover-status';
+        status.textContent = m.status;
+        li.append(question, status);
+        return li;
+      }
       li.className = `message ${m.role}${m.welcome ? ' welcome' : ''}`;
       li.textContent = m.text;
       if (m.sources && m.sources.length) {
@@ -20,6 +31,17 @@ function render() {
         src.className = 'sources';
         src.textContent = `Source: ${m.sources.map((s) => `${s.doc}, ${s.section}`).join('; ')}`;
         li.append(src);
+      }
+      if (m.handover) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'handover';
+        button.textContent = 'Ask a person';
+        button.addEventListener('click', () => {
+          conversation.handOver(i);
+          render();
+        });
+        li.append(button);
       }
       return li;
     }),
@@ -36,7 +58,8 @@ async function ask(question) {
   input.value = '';
   const res = await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text }) });
   const data = await res.json();
-  conversation.add('assistant', data.answer || data.error, data.sources || []);
+  const offerPerson = data.confident === false && !data.refused;
+  conversation.add('assistant', data.answer || data.error, data.sources || [], offerPerson ? { handover: true } : {});
   render();
   if (speakToggle.checked) speak(data.answer || data.error);
 }

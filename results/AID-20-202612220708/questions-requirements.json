@@ -1,0 +1,11 @@
+[
+  {
+    "question": "Should the handover card promise a reply time (for example \"A person will reply within 1 working day\")?",
+    "options": [
+      "No. The card shows only the question and the status \"Waiting for a person\"",
+      "Yes. The card also shows a fixed reply time",
+      "Leave it open for the Product owner and keep it out of this story"
+    ],
+    "why": "The story lists this as an open question owned by the Product owner; it changes what the handover card shows."
+  }
+]

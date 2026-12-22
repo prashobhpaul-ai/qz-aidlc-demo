@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "19 Open the app",
+  "description": "Starts the sample app from this folder.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "app"
+  }
+}

@@ -47,16 +47,31 @@ Each command the person or conductor runs moves the story one step:
 - `done <stage>` checks what the agent produced against the stage's scope and records it.
 - When a check or test fails, the stage goes back to the agent with the exact failures, up to a retry budget of 2. After that, a person decides.
 
+## Flows: AI-DLC, PDLC, AI-STLC
+
+`governance/flows.json` holds three flows for the one engine. A story names its flow with one line in its work item (`flow: ai-stlc`); without it the flow is AI-DLC.
+
+- **AI-DLC**: the standard, for engineering teams.
+- **PDLC**: product teams. The phases are named for product work, a design stage always runs, and the product owner approves both gates.
+- **AI-STLC**: quality teams. A test-only story: no design, build or product-code checks, the QA lead approves the test plan, and the end-to-end tests are the deliverable.
+
+A flow can rename phases, leave stages out, make a stage always run, and name the role behind each approval. The guard, screening, audit log, roles and token report are the same in all of them. `flows` prints the comparison.
+
+## Client plugins
+
+A client's own rules go into a plugin with an `overlay` (see `plugins/qz-client-accessibility/plugin.json`) and are switched on in `governance/plugins.json`. An overlay can add agents, change which agent does a stage, add code rules, ask for extra sections in the review and add lines to a brief. It cannot switch off the guard, the gates or the roles. `plugins` shows what each one changes.
+
 ## The custom agents, and when each one is triggered
 
 | Agent | Triggered when | Model size | May write |
 |---|---|---|---|
-| qz-conductor | You choose it in Kiro chat and say `start AID-5`, `next` and so on | the chat's model | nothing: it runs the harness and delegates |
+| qz-conductor | You choose it in Kiro chat and say `start handover`, `next` or `go` and so on | the chat's model | nothing: it runs the harness and delegates |
 | qz-analyst | `next` reaches Requirements | small | `results/<run>/requirements.md`, its questions file |
 | qz-architect | Design, for tier M and L; also stands in as analyst or reviewer for tier L | large | `results/<run>/design.md` |
 | qz-developer | `next` reaches Build for tier S and M | medium | the app's source and unit/API tests |
 | qz-developer-pro | Build for tier L | large | the same as qz-developer |
 | qz-automation | `next` reaches Test automation | small | `apps/qz-assistant/tests/e2e/` |
+| qz-accessibility-reviewer | Review, while the client plugin qz-client-accessibility is on (it takes the reviewer's place) | small | the same as qz-reviewer |
 | qz-reviewer | `next` reaches Review | small | review notes, the pull request description, the pull request comment |
 
 **How a stage reaches its agent.** Kiro IDE 1.0.x cannot yet hand work from one custom agent to another: its delegation tool only finds Kiro's built-in agents (Kiro issues #11333 and #11150). So by default (`"dispatch": "inline"` in `governance/model-routing.json`) the harness prints `DO THIS STAGE NOW AS <agent>`. The conductor then reads that agent's file and the brief, and does the stage in the same chat under that agent's rules. The guard still holds each stage to its own files (`QZ-STAGE-SCOPE`). The router's model choice is recorded and priced in the token report, but in this mode the stage runs on the chat's model. When Kiro supports custom sub-agents, set `"dispatch": "subagent"`. The harness then prints `DELEGATE NOW`, each agent runs in its own context on its own model, and the guard refuses a hand-off to any agent other than the one assigned (`QZ-ASSIGNED-AGENT`).

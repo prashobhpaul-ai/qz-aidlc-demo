@@ -6,6 +6,8 @@
 const path = require('node:path');
 const c = require('./common');
 const stages = require('./stages');
+const flows = require('./flows');
+const extensions = require('./extensions');
 
 const RISK = {
   security: ['auth', 'login', 'password', 'token', 'permission', 'role', 'encrypt', 'security', 'pii', 'personal data', 'gdpr', 'hipaa', 'gxp'],
@@ -14,7 +16,7 @@ const RISK = {
   integration: ['integration', 'third-party', 'external api', 'webhook', 'sso'],
 };
 
-function routing() { return c.config('model-routing.json'); }
+function routing() { return extensions.routing(c.config('model-routing.json')); }
 
 function score(wi) {
   const text = `${wi.summary} ${wi.story} ${wi.criteria.map((a) => a.text).join(' ')} ${wi.notes}`.toLowerCase();
@@ -51,15 +53,16 @@ function agentFor(role, tier) {
 
 function plan(wi) {
   const s = score(wi);
-  const ids = stages.planFor(s.tier);
+  const flow = flows.get(wi.flow);
+  const ids = stages.planFor(s.tier, flow);
   const route = ids.map((id) => {
-    const st = stages.byId(id);
+    const st = flows.dress(stages.byId(id), flow);
     if (st.mode !== 'model') return { id, mode: st.mode, phase: st.phase, title: st.title };
     const agent = agentFor(st.role, s.tier);
     return { id, mode: 'model', phase: st.phase, title: st.title, role: st.role, agent, model: modelOf(agent) };
   });
-  const skipped = stages.STAGES.filter((st) => !ids.includes(st.id)).map((st) => ({ id: st.id, why: `needs tier ${st.minTier} or above` }));
-  return { ...s, stages: route, skipped, aws: stages.awsPlan(s.tier, s.flags) };
+  const skipped = stages.STAGES.filter((st) => !ids.includes(st.id)).map((st) => ({ id: st.id, why: flow.skip.includes(st.id) ? `not part of the ${flow.name} flow` : `needs tier ${st.minTier} or above` }));
+  return { ...s, flow: flow.id, stages: route, skipped, aws: stages.awsPlan(s.tier, s.flags, flow) };
 }
 
 module.exports = { score, plan, agentFor, modelOf, routing };

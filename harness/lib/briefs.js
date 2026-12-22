@@ -9,6 +9,8 @@ const path = require('node:path');
 const c = require('./common');
 const stages = require('./stages');
 const clarify = require('./clarify');
+const extensions = require('./extensions');
+const flows = require('./flows');
 
 const APP = 'apps/qz-assistant';
 
@@ -55,7 +57,7 @@ function questionRules(run, stageId) {
         `If the story or the requirements leave a behaviour open, or two readings are possible, do not pick one yourself. ${left} question(s) left for this run (max ${clarify.MAX}).`,
         `1. Write the questions to \`${qfile}\` as a JSON list: \`[{"question": "...", "options": ["...", "...", "..."], "why": "one line"}]\`. 2 to 4 options each, short and distinct, the one you recommend first. Fewer, better questions.`,
         `2. Run: \`node harness/run.js ask ${qfile}\``,
-        '3. Stop at once and reply exactly: QUESTIONS PENDING. The harness puts the questions to the person one at a time and holds every change until they answer, then hands you this stage again with the answers.',
+        (c.config('model-routing.json').dispatch || 'inline') === 'inline' ? '3. Show the person the question it prints, exactly as printed, and stop. The harness holds every change until they answer, then hands you this stage again with the answers.' : '3. Stop at once and reply exactly: QUESTIONS PENDING. The harness puts the questions to the person one at a time and holds every change until they answer, then hands you this stage again with the answers.',
       ].join('\n')
       : `The ${clarify.MAX}-question limit for this run is reached. Write what is still unknown under "Open questions" with an owner; the person decides at the gate.`,
   ].join('\n');
@@ -71,7 +73,7 @@ function header(run, st, active) {
   return [
     `# Brief: ${st.title} · ${run.key} ${run.summary}`,
     '',
-    `Run ${run.runId} · trace ${run.traceId} · tier ${run.tier} · phase ${st.phase}`,
+    `Run ${run.runId} · trace ${run.traceId} · flow ${flows.of(run).name} · tier ${run.tier} · phase ${st.phase}`,
     `Agent: ${active.agent} · model: ${active.model} (${active.size}) · attempt ${active.attempt}`,
     '',
     `## Goal\n${st.purpose}`,
@@ -90,7 +92,7 @@ const FOOTER = [
 ].join('\n');
 
 function build(run, stageId, active, extra = {}) {
-  const st = stages.byId(stageId);
+  const st = stages.forRun(run, stageId);
   const R = `results/${run.runId}`;
   const wi = run.workItem;
   let read = []; let write = []; let body = []; let full = [];
@@ -155,6 +157,9 @@ function build(run, stageId, active, extra = {}) {
   if (extra.failures && !['build', 'test-finish'].includes(stageId)) {
     body.unshift(['## Sent back by a person: change exactly this', ...extra.failures.map((f) => `- ${f}`), 'Keep everything else that was approved or answered.'].join('\n'));
   }
+  if (flows.of(run).skip.includes('build')) body.push('## This is a test-only story\nNo product code changes. If a test shows that the product does not do what a criterion says, do not bend the test: write the defect plainly in your output, a person decides.');
+  const plugged = extensions.briefLines(stageId);
+  if (plugged.length) body.push(['## Added by client plugins', ...plugged.map((l) => `- ${l}`)].join('\n'));
   const brief = [header(run, st, active), '', '## Read (only these; they are enough)', ...read.map((f) => `- ${f}`), '', ...body.filter(Boolean).flatMap((b) => [b, '']), FOOTER].join('\n');
   return { brief, read, write, full: [...new Set(full)].filter((f) => c.exists(f)), steering: steeringFiles(), agentPrompt: `.kiro/agents/${active.agent}.md` };
 }

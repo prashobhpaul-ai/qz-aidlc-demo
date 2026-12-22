@@ -2,6 +2,7 @@
 
 // Human gates. Only a person passes a gate, by typing APPROVE G1 / APPROVE G2 (or REJECT G1 <why>) in the Kiro chat.
 // The UserPromptSubmit hook records it from the person's own message; agents are refused by the guard (QZ-HUMAN-ONLY).
+// Role-based: the connected GitHub account must hold the role the flow names for the gate (roles.js).
 // Separation of duties: the approver is not the story's requester and not an agent identity.
 // On G2 the harness posts two comments on the pull request: the reviewer agent's note in its own words, and the approval.
 
@@ -10,10 +11,13 @@ const c = require('./common');
 const audit = require('./audit');
 const tracker = require('./tracker');
 const scm = require('./scm');
+const flows = require('./flows');
+const roles = require('./roles');
 
 function file(runId) { return path.join(c.runDir(runId), 'gates.json'); }
 function load(runId) { return c.readJson(file(runId), {}); }
 
+const label = (run, gate) => (run.plan.stages.find((s) => s.id === gate) || { title: gate }).title;
 function nextStage(run) { return run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id])) || null; }
 
 function refuseReason(run, gate, by) {
@@ -26,26 +30,38 @@ function refuseReason(run, gate, by) {
 }
 
 async function approve(run, gate, by, via = 'Kiro chat') {
-  const why = refuseReason(run, gate, by);
+  let why = refuseReason(run, gate, by);
+  let who = { login: '', role: '', verified: false };
+  if (!why) {
+    const me = await roles.whoOnGitHub();
+    const r = roles.check(flows.of(run), gate, me.login);
+    // With GitHub connected, no confirmed account or no role means no approval. Without it (a local rehearsal) the
+    // approval is recorded as not verified.
+    if (me.connected && !r.ok) why = r.why;
+    who = { login: me.login, role: r.role, verified: me.connected && r.ok };
+  }
+  const roleName = roles.nameOf(who.role);
+  const badge = who.verified ? `${by} (@${who.login}, ${roleName})` : `${by} (${roleName}, GitHub account not verified)`;
   if (why) {
-    audit.append('gate.refused', { run: run.runId, gate, by, reason: why });
+    audit.append('gate.refused', { run: run.runId, gate, by, login: who.login || null, reason: why });
     c.event(run.runId, 'gate.refused', { gate, by, reason: why });
     return { ok: false, message: `APPROVAL REFUSED for ${gate}: ${why}` };
   }
   const g = load(run.runId);
-  g[gate] = { status: 'approved', approvedBy: by, at: c.now(), via };
+  g[gate] = { status: 'approved', approvedBy: by, login: who.login, role: who.role, roleName, verified: who.verified, at: c.now(), via };
   c.writeJson(file(run.runId), g);
   run.stageStatus[gate] = 'done';
   delete run.rework; // the person accepted the rework, so later hand-outs no longer carry the old reason
   c.saveRun(run);
-  audit.append('gate.approved', { run: run.runId, gate, by, via });
-  c.event(run.runId, 'gate.approved', { gate, by, via });
-  c.handoff(run.runId, gate, { mode: 'human', status: 'approved', by, via, summary: `${gate} approved by ${by} in ${via}.` });
+  audit.append('gate.approved', { run: run.runId, gate, by, login: who.login || null, role: who.role, verified: who.verified, via });
+  c.event(run.runId, 'gate.approved', { gate, by, login: who.login, role: roleName, via });
+  c.handoff(run.runId, gate, { mode: 'human', status: 'approved', by, via, summary: `${gate} approved by ${badge} in ${via}.` });
   const notes = [];
-  try { await tracker.comment(run.key, `${gate === 'G1' ? 'Gate 1 (plan approval)' : 'Gate 2 (merge approval)'} approved by ${by} in ${via}. Run ${run.runId}.`); } catch (e) { notes.push(`Jira comment not posted: ${e.message}`); }
-  if (gate === 'G2') notes.push(...(await postApprovalOnPR(run, by)));
-  const lines = [`${c.config('display.json').icons !== false ? '🛡️ ' : ''}HUMAN APPROVAL RECORDED: ${gate} approved by ${by} at ${new Date().toLocaleTimeString()}.`];
-  if (gate === 'G1') lines.push('Next: the Construction phase. Run node harness/run.js next (test design, then the build is handed to the developer agent).');
+  try { await tracker.comment(run.key, `${label(run, gate)} approved by ${badge} in ${via}. Run ${run.runId}.`); } catch (e) { notes.push(`Jira comment not posted: ${e.message}`); }
+  if (gate === 'G2') notes.push(...(await postApprovalOnPR(run, badge)));
+  const lines = [`${c.config('display.json').icons !== false ? '🛡️ ' : ''}HUMAN APPROVAL RECORDED: ${gate} approved by ${by} at ${new Date().toLocaleTimeString()} in ${via}.`,
+    who.verified ? `Identity and role: GitHub confirms @${who.login}, who holds the ${roleName} role this gate needs.` : `Role needed: ${roleName}. GitHub is not connected, so the account was not verified.`];
+  if (gate === 'G1') lines.push(`Next: ${(nextStage(run) || {}).title}. Run node harness/run.js next.`);
   if (gate === 'G2') lines.push(`The pull request is approved in Kiro. A person now merges it on GitHub${run.pr ? `: ${run.pr.url}` : ''}. Then run node harness/run.js next (release and close).`);
   return { ok: true, message: [...lines, ...notes].join('\n') };
 }
@@ -59,7 +75,7 @@ async function postApprovalOnPR(run, by) {
   const agentNote = c.readText(`${R}/pr-comment.md`).trim();
   try {
     if (agentNote) {
-      await scm.comment(cfg, run.pr.number, `${agentNote}\n\n<sub>Written by the **${reviewer.agent || 'qz-reviewer'}** agent (${reviewer.model ? reviewer.model.label : 'model'}) after reviewing this change against ${run.key}'s acceptance criteria. Posted by the QualiZeal harness when the change was approved in Kiro.</sub>`);
+      await scm.comment(cfg, run.pr.number, `${agentNote}\n\n<sub>Written by the **${reviewer.agent || 'qz-reviewer'}** agent${reviewer.model && (c.config('model-routing.json').dispatch || 'inline') !== 'inline' ? ` (${reviewer.model.label})` : ''} after reviewing this change against ${run.key}'s acceptance criteria. Posted by the QualiZeal harness when the change was approved in Kiro.</sub>`);
     }
     await scm.comment(cfg, run.pr.number, [
       `**Gate 2 approved in Kiro** by ${by} at ${new Date().toUTCString()}.`,
@@ -76,7 +92,7 @@ async function postApprovalOnPR(run, by) {
 async function reject(run, gate, by, reason) {
   const ns = nextStage(run);
   if (!ns || ns.id !== gate) return { ok: false, message: `${gate} is not the gate this run is waiting at.` };
-  const back = gate === 'G1' ? 'requirements' : 'build';
+  const back = gate === 'G1' ? 'requirements' : run.plan.stages.some((s) => s.id === 'build') ? 'build' : 'test-finish';
   run.stageStatus[back] = 'pending';
   for (const s of run.plan.stages) {
     const order = run.plan.stages.findIndex((x) => x.id === s.id);
@@ -90,4 +106,4 @@ async function reject(run, gate, by, reason) {
   return { ok: true, message: `${gate} sent back by ${by}: "${reason}". The ${back} stage is handed out again with this reason. Run node harness/run.js next.` };
 }
 
-module.exports = { approve, reject, load, nextStage };
+module.exports = { label, approve, reject, load, nextStage };

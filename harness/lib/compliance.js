@@ -7,6 +7,8 @@ const c = require('./common');
 const audit = require('./audit');
 const integrity = require('./integrity');
 const tokens = require('./tokens');
+const testing = require('./testing');
+const extensions = require('./extensions');
 
 function run(r) {
   const R = `results/${r.runId}`;
@@ -18,17 +20,20 @@ function run(r) {
 
   const gates = c.readJson(path.join(c.runDir(r.runId), 'gates.json'), {});
   const g1 = gates.G1;
-  add('people passed the gates', !!(g1 && g1.status === 'approved' && g1.approvedBy && g1.approvedBy !== r.requester), g1 ? `G1 approved by ${g1.approvedBy} (${g1.via})` : 'G1 not approved');
+  add('people passed the gates', !!(g1 && g1.status === 'approved' && g1.approvedBy && g1.approvedBy !== r.requester), g1 ? `G1 approved by ${g1.approvedBy}${g1.verified ? `, @${g1.login}, ${g1.roleName}` : `, ${g1.roleName || 'role'} not verified`} (${g1.via})` : 'G1 not approved');
 
   const before = r.plan.stages.slice(0, r.plan.stages.findIndex((s) => s.id === 'compliance'));
   const notDone = before.filter((s) => r.stageStatus[s.id] !== 'done').map((s) => s.id);
+  // A flow without the checks stage (AI-STLC) still has its change checked: the same script runs here.
+  if (!before.some((s) => s.id === 'checks')) testing.checks(r);
   const checks = c.readJson(path.join(c.runDir(r.runId), 'checks.json'), {});
   const testRun = c.readJson(path.join(c.runDir(r.runId), 'test-run.json'), {});
   const testsOk = checks.ok && testRun.e2e && testRun.e2e.ok && testRun.unit && testRun.unit.pass === testRun.unit.total;
   add('required stages done', notDone.length === 0 && testsOk, notDone.length ? `not done: ${notDone.join(', ')}` : `${before.length} stages done; checks and tests passed`);
 
   const evidence = ['requirements.md', 'test-cases.md', 'traceability.json', 'test-results.md', 'review-notes.md', 'pr-description.md', 'pr-comment.md'];
-  const missing = evidence.filter((f) => !c.exists(`${R}/${f}`));
+  const notes = c.readText(`${R}/review-notes.md`);
+  const missing = [...evidence.filter((f) => !c.exists(`${R}/${f}`)), ...extensions.reviewSections().filter((h) => !new RegExp(`^#+\\s*${h}`, 'im').test(notes)).map((h) => `"${h}" section in review-notes.md`)];
   const ledger = tokens.load(r.runId);
   const unmetered = r.plan.stages.filter((s) => s.mode === 'model' && r.stageStatus[s.id] === 'done' && !(ledger.stages[s.id] && ledger.stages[s.id].doneAt)).map((s) => s.id);
   add('evidence complete', !missing.length && !unmetered.length, missing.length || unmetered.length ? `missing: ${[...missing, ...unmetered.map((s) => `token record for ${s}`)].join(', ')}` : `${evidence.length} deliverables and a token record for every agent stage`);

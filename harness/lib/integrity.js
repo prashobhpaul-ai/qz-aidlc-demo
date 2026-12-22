@@ -36,9 +36,9 @@ function sets() {
     aws: list('.kiro', (f) => !/\/qz-/.test(f) && !f.endsWith('aidlc-active-memory.md') && !f.includes('/settings/')),
     qz: [
       ...list('.kiro', (f) => /\/qz-/.test(f)),
-      ...list('harness', (f) => f.endsWith('.js')),
+      ...list('harness', (f) => /\.(js|html)$/.test(f)),
       ...list('plugins', () => true),
-      'governance/policy.json', 'governance/definition-of-ready.json',
+      'governance/policy.json', 'governance/definition-of-ready.json', 'governance/redteam.json', 'governance/roles.json', 'governance/flows.json', 'governance/plugins.json',
     ].filter((f) => c.exists(f)),
   };
 }

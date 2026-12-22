@@ -1,0 +1,10 @@
+{
+  "$comment": "Who may approve what. The harness asks GitHub which account it is connected as, and that account must hold the role a gate needs. Replace the GitHub logins with your own people; one person may hold several roles. The gates each flow uses are in governance/flows.json.",
+  "roles": {
+    "product-owner": { "name": "Product owner", "people": ["prashobhpaul-ai"] },
+    "engineering-lead": { "name": "Engineering lead", "people": ["prashobhpaul-ai"] },
+    "qa-lead": { "name": "QA lead", "people": ["prashobhpaul-ai"] },
+    "release-manager": { "name": "Release manager", "people": ["prashobhpaul-ai"] },
+    "developer": { "name": "Developer", "people": ["sample-developer"] }
+  }
+}

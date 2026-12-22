@@ -4,7 +4,7 @@ summary: Clear the conversation
 type: Story
 priority: Medium
 requester: Delivery manager
-labels: ai-dlc, ui
+labels: ai-dlc, ui, done
 ---
 
 ## Story

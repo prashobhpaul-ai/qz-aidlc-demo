@@ -109,7 +109,7 @@ function report(run) {
   const modelStageTokens = [];
 
   for (const id of run.plan.stages.map((s) => s.id)) {
-    const st = stagesLib.byId(id);
+    const st = stagesLib.forRun(run, id);
     const s = t.stages[id];
     const phase = st.phase;
     phases[phase] = phases[phase] || { input: 0, output: 0, cost: 0 };

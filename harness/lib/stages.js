@@ -6,6 +6,7 @@
 
 const path = require('node:path');
 const c = require('./common');
+const flows = require('./flows');
 
 const STAGES = [
   { id: 'intake', phase: 'Inception', mode: 'command', title: 'Intake and readiness', aws: ['workspace-detection', 'practices-discovery'],
@@ -44,9 +45,11 @@ const TIER_ORDER = { S: 1, M: 2, L: 3 };
 const byId = (id) => STAGES.find((s) => s.id === id) || null;
 
 // The stages a run of a given tier executes, in order.
-function planFor(tier) {
-  return STAGES.filter((s) => !s.minTier || TIER_ORDER[tier] >= TIER_ORDER[s.minTier]).map((s) => s.id);
+function planFor(tier, flow = flows.get()) {
+  return STAGES.filter((s) => !flow.skip.includes(s.id) && (flow.always.includes(s.id) || !s.minTier || TIER_ORDER[tier] >= TIER_ORDER[s.minTier])).map((s) => s.id);
 }
+// A stage as a run's flow names it.
+const forRun = (run, id) => { const s = byId(id); return s && flows.dress(s, flows.of(run)); };
 
 // ---------- reading AWS AI-DLC's own stage files ----------
 const AWS_DIR = path.join(c.ROOT, '.kiro', 'aidlc-common', 'stages');
@@ -70,7 +73,7 @@ const AWS_INCEPTION = ['workspace-detection', 'reverse-engineering', 'practices-
 const AWS_CONSTRUCTION = ['functional-design', 'nfr-requirements', 'nfr-design', 'infrastructure-design', 'code-generation', 'build-and-test', 'ci-pipeline'];
 
 // What happens to each AWS stage for a story, given its tier and risk flags. Reasons quote AWS's own condition text.
-function awsPlan(tier, flags = {}) {
+function awsPlan(tier, flags = {}, flow = flows.get()) {
   const decide = (slug) => {
     const a = awsStage(slug) || { slug, execution: 'ALWAYS', condition: '' };
     const qz = STAGES.filter((s) => s.aws.includes(slug)).map((s) => s.id);
@@ -92,9 +95,12 @@ function awsPlan(tier, flags = {}) {
       why = action === 'skip' ? `No performance, security or infrastructure change in this story. AWS: "${a.condition || 'conditional'}"` : 'Risk flags in the story require it.';
     } else if (slug === 'ci-pipeline') { action = 'script'; why = 'The repository\'s GitHub Actions governance workflow runs on the pull request.'; }
     else { action = 'run'; why = conditional ? a.condition : 'AWS: always executes.'; }
+    // A flow can leave our stage out, or always run it, whatever the tier says.
+    if (action === 'run' && qz.length && qz.every((id) => flow.skip.includes(id))) { action = 'skip'; why = `Not part of the ${flow.name} flow.`; }
+    if (action === 'skip' && slug === 'functional-design' && flow.always.includes('design')) { action = 'run'; why = `Always runs in the ${flow.name} flow.`; }
     return { slug, phase: a.phase, execution: a.execution, action, why, qz, file: a.file };
   };
   return { inception: AWS_INCEPTION.map(decide), construction: AWS_CONSTRUCTION.map(decide) };
 }
 
-module.exports = { STAGES, byId, planFor, awsStage, awsPlan, TIER_ORDER };
+module.exports = { STAGES, byId, forRun, planFor, awsStage, awsPlan, TIER_ORDER };

@@ -1,16 +1,16 @@
 {
   "name": "qz-platform",
-  "version": "1.0.0",
-  "description": "Governance and safety around every agent action: the guard on every tool call, the hash-chained audit log, human gates from the person's own message, compliance proven by code, framework integrity.",
+  "version": "1.1.0",
+  "description": "Governance and safety around every agent action: the guard on every tool call, prompt-attack screening of stories and chat, the hash-chained audit log, human gates from the person's own message, compliance proven by code, framework integrity.",
   "why": "Agents act fast; the platform makes every action checked, recorded and attributable, and keeps the decisions with people.",
   "contributes": {
     "hooks": [".kiro/hooks/qz-guard-tool-call.json", ".kiro/hooks/qz-human-turn.json", ".kiro/hooks/qz-session-start.json"],
     "steering": [".kiro/steering/qz-harness.md"],
-    "policy": ["governance/policy.json", "governance/definition-of-ready.json"],
-    "code": ["harness/hooks/guard.js", "harness/hooks/human-turn.js", "harness/hooks/session-start.js", "harness/lib/guard.js", "harness/lib/audit.js", "harness/lib/gates.js", "harness/lib/turns.js", "harness/lib/compliance.js", "harness/lib/integrity.js"]
+    "policy": ["governance/policy.json", "governance/definition-of-ready.json", "governance/redteam.json"],
+    "code": ["harness/hooks/guard.js", "harness/hooks/human-turn.js", "harness/hooks/session-start.js", "harness/lib/guard.js", "harness/lib/audit.js", "harness/lib/gates.js", "harness/lib/turns.js", "harness/lib/compliance.js", "harness/lib/integrity.js", "harness/lib/screen.js"]
   },
   "triggers": {
-    "PreToolUse": "every agent tool call except reads",
+    "PreToolUse": "every agent tool call; allowed reads are checked but not logged",
     "UserPromptSubmit": "every message the person sends",
     "SessionStart": "every new chat"
   }

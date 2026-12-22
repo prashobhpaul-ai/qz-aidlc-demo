@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "11 Owners",
+  "description": "Who did each step, and who answers for it.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "owners"
+  }
+}

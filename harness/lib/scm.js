@@ -98,7 +98,10 @@ function pushFeature(cfg, branch) {
 
 async function openOrUpdatePR(cfg, { branch, base, title, body }) {
   pushFeature(cfg, branch);
-  const existing = await api(cfg, 'GET', `/repos/${cfg.repo}/pulls?state=open&head=${encodeURIComponent(`${cfg.owner}:${branch}`)}`);
+  // The account may have been renamed since .env.github was written; GitHub's search by branch needs today's owner.
+  const repo = await api(cfg, 'GET', `/repos/${cfg.repo}`);
+  const owner = (repo.ok && repo.data.owner && repo.data.owner.login) || cfg.owner;
+  const existing = await api(cfg, 'GET', `/repos/${cfg.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`);
   if (existing.ok && Array.isArray(existing.data) && existing.data.length) {
     const pr = existing.data[0];
     const u = await api(cfg, 'PATCH', `/repos/${cfg.repo}/pulls/${pr.number}`, { title, body });
@@ -108,6 +111,12 @@ async function openOrUpdatePR(cfg, { branch, base, title, body }) {
   const made = await api(cfg, 'POST', `/repos/${cfg.repo}/pulls`, { title, head: branch, base, body, maintainer_can_modify: false });
   if (!made.ok) c.fail(`could not open the pull request: ${why(made)}`);
   return { number: made.data.number, url: made.data.html_url, author: made.data.user && made.data.user.login, reused: false };
+}
+
+// The account behind the connection, as GitHub reports it.
+async function user(cfg) {
+  const r = await api(cfg, 'GET', '/user');
+  return r.ok && r.data && r.data.login ? { login: r.data.login } : { login: '', error: why(r) };
 }
 
 async function comment(cfg, number, body) {
@@ -236,4 +245,4 @@ async function doctor() {
   return { rows, cfg, login: me.ok ? me.data.login : '' };
 }
 
-module.exports = { ensureRepo, publishMain, TOKEN_HELP, gh, git, currentBranch, sha, dirty, startBranch, commitWork, stats, pushFeature, openOrUpdatePR, comment, pr, syncMain, nextVersion, tag, close, doctor, featureOnly, mask };
+module.exports = { user, ensureRepo, publishMain, TOKEN_HELP, gh, git, currentBranch, sha, dirty, startBranch, commitWork, stats, pushFeature, openOrUpdatePR, comment, pr, syncMain, nextVersion, tag, close, doctor, featureOnly, mask };

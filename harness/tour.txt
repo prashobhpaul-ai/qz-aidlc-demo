@@ -3,14 +3,15 @@ QualiZeal AI-DLC: what is in this repository and why
 
 1. AWS AI-DLC, used as published                    2. What QualiZeal adds around it
    .kiro/aidlc-common/stages   33 stage files          harness/          deterministic stage engine (node harness/run.js)
-   .kiro/agents/aidlc-*        14 AWS personas         .kiro/agents/qz-* 7 custom agents, each on its own model
+   .kiro/agents/aidlc-*        14 AWS personas         .kiro/agents/qz-* 8 custom agents, each on its own model
    .kiro/hooks/aidlc-*         AWS ritual hooks        .kiro/hooks/qz-*  4 hooks: guard, human turn, session, agent log
-   aidlc/                      AWS workspace            plugins/          5 plugins that compose the above into Kiro
+   aidlc/                      AWS workspace            plugins/          5 plugins that compose the above into Kiro, 1 client example
    Version 2.11.1, unchanged, checked by hash.          governance/       policy, model routing, Definition of Ready
                                                         Jira + GitHub     the story moves on the board; the PR carries the work
 
 3. One story, start to merge (AWS phases, who does each stage)
-   INCEPTION     intake + readiness ........ script    Definition of Ready; a vague story goes back to Jira, 0 tokens
+   INCEPTION     prompt-attack screening ... script    a story that carries orders for the agent is blocked, 0 tokens
+                 intake + readiness ........ script    Definition of Ready; a vague story goes back to Jira, 0 tokens
                  sizing + routing .......... script    tier S/M/L; agent and model per stage; AWS stages run/skip with AWS's reasons
                  requirements .............. qz-analyst (small model)   asks the person, one multiple-choice question at a time, max 5
                  functional design ......... qz-architect (large)       tier M and L only
@@ -28,7 +29,7 @@ QualiZeal AI-DLC: what is in this repository and why
                  release ................... script    tag, Jira -> Done, run summary with tokens on the PR
 
 4. Hooks: when each fires and what it does
-   qz-guard-tool-call   PreToolUse, every agent write, command, hand-off   policy + run context -> allow or refuse (exit 2, the call never runs);
+   qz-guard-tool-call   PreToolUse, agent reads, writes, commands, hand-offs policy + run context -> allow or refuse (exit 2, the call never runs);
                                                                             audit record; token meter; "agent dispatched" on the timeline
    qz-human-turn        UserPromptSubmit, every message the person sends   APPROVE / REJECT gates and answers to questions come only from here
    qz-session-start     SessionStart, every new chat                       harness rules and where the run is
@@ -41,8 +42,14 @@ QualiZeal AI-DLC: what is in this repository and why
    qz-test-automation   test design, checks, spec skeletons, page objects, automation agent, test run
    qz-observability     timeline, hand-off ledger, token meter, reports on the PR and the story
    qz-integrations      Jira and GitHub adapters
+   qz-client-accessibility  example of a client plugin: its own reviewer agent and three extra rules
 
 6. Governance and safety, in one line each
+   Prompt attacks: stories and chat messages are screened by rule; the guard refuses the action even if a message gets through.
+   Ownership: every step has a doer and one accountable person (node harness/run.js owners); live page (node harness/run.js dashboard).
+   Roles: every approval needs a role, checked against the GitHub account (node harness/run.js roles).
+   Flows: AI-DLC, PDLC and AI-STLC on one engine (node harness/run.js flows).
+   Red team: a fixed set of attacks checked against the live rules (node harness/run.js redteam).
    Tiers 0-3: read / write in scope / harness actions / people only (approve, answer, push, merge, release).
    Stage scope: each stage writes only where it may. Open question: nothing changes until the person answers.
    Separation of duties: requester cannot approve; writer is not reviewer; PR author account cannot be the merger.

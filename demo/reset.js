@@ -2,9 +2,9 @@
 
 // Puts the demo back to its starting point. A person runs it (the guard refuses it to agents):
 //   - not merged: closes the run's pull request, deletes its branch on GitHub, moves local main back to where the run started
-//   - merged: adds one commit on main that puts the files back to where the run started ("Undo AID-5 demo run"), signed by
+//   - merged: adds one commit on main that puts the files back to where the run started ("Undo <KEY> demo run"), signed by
 //     the person, and publishes it (fast-forward, never forced). History stays honest: the merge and its undo are both there.
-//   - takes back exactly the comments and links the harness added in Jira, and moves AID-5 back to To Do
+//   - takes back exactly the comments and links the harness added in Jira, and moves the open stories back to To Do
 //   - archives the run's records under observability/archive/ (the audit chain is kept: it is the record)
 
 const fs = require('node:fs');
@@ -13,6 +13,7 @@ const c = require('../harness/lib/common');
 const scm = require('../harness/lib/scm');
 const tracker = require('../harness/lib/tracker');
 const audit = require('../harness/lib/audit');
+const workitems = require('../harness/lib/workitems');
 
 // Files a person changed outside the app and the run's results (for example new harness files copied in) are kept:
 // read before the reset, written back after it, and committed by the next PREP DEMO.
@@ -35,6 +36,7 @@ function restore(saved) {
   const kept = keepChanges();
   const run = c.activeRun();
   let merged = false;
+  let story = null; // the run's story text: a story made live is only in the run's own commit
   if (run) {
     const cfg = scm.gh();
     if (cfg && run.pr) {
@@ -47,6 +49,7 @@ function restore(saved) {
     } else if (cfg && run.branch) {
       try { await scm.close(cfg, 0, run.branch).catch(() => {}); } catch { /* no PR yet */ }
     }
+    if (run.workItem && c.exists(run.workItem)) story = { p: run.workItem, data: fs.readFileSync(c.abs(run.workItem)) };
     scm.git(['checkout', '-f', 'main']);
     if (!merged && run.baseSha) { scm.git(['reset', '--hard', run.baseSha]); lines.push(`Local main back at ${run.baseSha.slice(0, 7)}.`); }
     if (run.branch) { scm.git(['branch', '-D', run.branch]); lines.push(`Deleted local branch ${run.branch}.`); }
@@ -65,7 +68,10 @@ function restore(saved) {
     try {
       const head = scm.syncMain(gh, 'main');
       lines.push(`Local main matches GitHub main (${head.slice(0, 7)}).`);
-      if (merged && run.baseSha && !scm.git(['diff', '--quiet', run.baseSha, 'HEAD']).ok) {
+      // Undo only the run's own merge. If main has moved on since, going back would throw away other people's work.
+      const movedOn = merged && run.merge && !head.startsWith(run.merge.sha) && !run.merge.sha.startsWith(head);
+      if (movedOn) lines.push(`main has other changes after ${run.key} was merged, so nothing was undone on main.`);
+      else if (merged && run.baseSha && !scm.git(['diff', '--quiet', run.baseSha, 'HEAD']).ok) {
         scm.git(['read-tree', '-u', '--reset', run.baseSha]);
         const cm = scm.git(['commit', '-q', '-m', `Undo ${run.key} demo run (reset by ${c.whoAmI()})`, '-m', `Puts main back to ${run.baseSha.slice(0, 7)}, where run ${run.runId} started, so the story can be shown again.`]);
         if (!cm.ok) throw new Error(`undo commit failed: ${cm.err}`);
@@ -74,9 +80,12 @@ function restore(saved) {
       }
     } catch (e) { lines.push(`GitHub main: ${e.message}`); }
   }
+  if (story && !c.exists(story.p)) restore([story]);
   if (restore(kept)) lines.push(`Kept ${kept.length} changed file(s) outside the app (they are committed by PREP DEMO).`);
   c.setState({ activeRun: null });
-  for (const key of ['AID-5', 'AID-6']) {
+  // Stories made live by "jira new" (they have an alias) keep their state, except the one this reset is about.
+  const open = [...new Set([...workitems.all().filter((w) => !w.labels.includes('done') && !w.alias).map((w) => w.key), ...(run ? [run.key] : [])])];
+  for (const key of open) {
     try {
       const n = await tracker.undo(key);
       const t = await tracker.transition(key, 'To Do');

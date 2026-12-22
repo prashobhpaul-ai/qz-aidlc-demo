@@ -5,18 +5,20 @@
 // the harness are unchanged. Writes GitHub annotations; exits 1 on any failure.
 
 const c = require('./lib/common');
+const extensions = require('./lib/extensions');
 const integrity = require('./lib/integrity');
 
 const base = process.env.BASE_SHA || 'origin/main';
 const body = process.env.PR_BODY || '';
 const pol = c.config('policy.json');
+const rules = extensions.codePolicy(pol.codePolicy);
 const results = [];
 const add = (name, ok, detail) => { results.push({ name, ok, detail }); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`); if (!ok) console.log(`::error title=${name}::${detail}`); };
 
 const added = c.git(['diff', '-U0', `${base}...HEAD`, '--', 'apps']).out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1));
 const secrets = pol.secrets.filter((s) => added.some((l) => new RegExp(s.match).test(l))).map((s) => s.id);
 add('secrets', !secrets.length, secrets.length ? secrets.join(', ') : `${added.length} added lines, none look like a secret`);
-const policy = pol.codePolicy.filter((r) => added.some((l) => new RegExp(r.match).test(l))).map((r) => r.id);
+const policy = rules.filter((r) => added.some((l) => new RegExp(r.match).test(l))).map((r) => r.id);
 add('code policy', !policy.length, policy.length ? policy.join(', ') : 'no eval, process spawning, skipped tests or external calls');
 
 const sections = ['## Summary', '## What changed', '## How I tested'].filter((h) => !body.includes(h));

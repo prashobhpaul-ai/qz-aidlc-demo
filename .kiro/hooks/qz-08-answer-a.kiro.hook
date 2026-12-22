@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "08 Answer A",
+  "description": "Answers the open question with option a.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "a"
+  }
+}

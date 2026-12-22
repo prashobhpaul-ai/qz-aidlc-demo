@@ -45,6 +45,7 @@ function parse(md, file = '') {
   });
   return {
     key: field('key'), summary: field('summary'), type: field('type') || 'Story', priority: field('priority') || 'Medium',
+    flow: field('flow') || '', alias: field('alias'),
     requester: field('requester') || 'Delivery manager', labels: field('labels').split(',').map((s) => s.trim()).filter(Boolean),
     file: file ? c.rel(file) : '', story, criteria, inScope, outScope, openQuestions, notes: section(body, 'Notes'), raw: md,
   };
@@ -79,4 +80,13 @@ function readiness(wi) {
   return { ready: checks.every((k) => k.ok), checks };
 }
 
-module.exports = { load, all, parse, readiness, fileFor };
+// A story by its short name (alias: handover) or its Jira key. The newest story wins when a name was used before.
+function resolve(word) {
+  const w = String(word || '').trim();
+  if (/^[A-Za-z][A-Za-z0-9]+-\d+$/.test(w)) return w.toUpperCase();
+  const n = (k) => Number(k.split('-')[1]);
+  const hit = all().filter((x) => x.alias && x.alias.toLowerCase() === w.toLowerCase()).sort((a, b) => n(b.key) - n(a.key))[0];
+  return hit ? hit.key : '';
+}
+
+module.exports = { DIR, resolve, load, all, parse, readiness, fileFor };

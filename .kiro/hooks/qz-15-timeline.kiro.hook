@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "15 Timeline",
+  "description": "Every event of the run, in order.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "timeline"
+  }
+}

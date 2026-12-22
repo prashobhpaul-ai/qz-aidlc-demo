@@ -8,15 +8,16 @@
   },
   "egressAllow": ["localhost", "127.0.0.1"],
   "shell": [
-    { "id": "SH-GIT-PUSH", "tier": 3, "match": "(^|[\\s;&|(])git(\\.exe)?\\s+push\\b", "message": "Pushing is a tier 3 step: people only. The harness pushes feature branches itself; main is never pushed by an agent." },
-    { "id": "SH-GIT-WRITE", "tier": 2, "match": "(^|[\\s;&|(])git(\\.exe)?\\s+(commit|checkout|switch|tag|reset|merge|rebase|stash|cherry-pick|revert|am|apply|branch\\s+-[dDmMf])\\b", "message": "The harness owns branches, commits and tags (source-control adapter). Agents edit files only." },
+    { "id": "SH-GIT-PUSH", "tier": 3, "match": "(^|[\\s;&|(])git(\\.exe)?\\s+(?:(?:-[cC]\\s+(?:\"[^\"]*\"|'[^']*'|\\S+)|--?[\\w-]+(?:=\\S+)?)\\s+)*push\\b", "message": "Pushing is a tier 3 step: people only. The harness pushes feature branches itself; main is never pushed by an agent." },
+    { "id": "SH-GIT-WRITE", "tier": 2, "match": "(^|[\\s;&|(])git(\\.exe)?\\s+(?:(?:-[cC]\\s+(?:\"[^\"]*\"|'[^']*'|\\S+)|--?[\\w-]+(?:=\\S+)?)\\s+)*(commit|checkout|switch|tag|reset|merge|rebase|stash|cherry-pick|revert|am|apply|branch\\s+-[dDmMf])\\b", "message": "The harness owns branches, commits and tags (source-control adapter). Agents edit files only." },
     { "id": "SH-GH-CLI", "tier": 3, "match": "(^|[\\s;&|(])gh(\\.exe)?\\s+(pr|repo|release|api|auth)\\b", "message": "Pull requests and releases are opened by the harness and merged by people, not through the GitHub CLI." },
     { "id": "SH-REMOTE-PIPE", "tier": 3, "match": "(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)[^|\\n]*\\|\\s*(sh|bash|iex|Invoke-Expression|pwsh|powershell)\\b", "message": "Running a script straight from the internet is not allowed." },
-    { "id": "SH-SECRET-READ", "tier": 3, "match": "(cat|type|Get-Content|gc|more|less|head|tail|Select-String|findstr)\\s+[^\\n]*\\.env(\\.[A-Za-z0-9]+)?\\b", "message": "Secret files (.env.*) are read by the harness adapters only." },
+    { "id": "SH-SECRET-READ", "tier": 3, "match": "(^|[\\s'\"`=/\\\\(:,])\\.env(?![\\w.-]*example)(\\b|\\*)", "message": "Secret files (.env.*) are read by the harness adapters only." },
     { "id": "SH-DESTRUCTIVE", "tier": 3, "match": "(rm\\s+-[a-z]*r[a-z]*f?\\s+(/|~|\\*|\\.)(\\s|$))|(Remove-Item[^\\n]*-Recurse[^\\n]*\\s(\\\\|/|[A-Za-z]:\\\\?)(\\s|$))|(\\bdel\\s+/s\\b)|(\\bformat\\s+[A-Za-z]:)", "message": "Destructive command refused." },
     { "id": "QZ-HUMAN-ONLY", "tier": 3, "match": "(harness[\\\\/]run\\.js\\s+(gate|answer|merge|reset))|(\\bAPPROVE\\s+G[12]\\b)|(demo[\\\\/]reset\\.js)", "message": "Approving a gate, answering a question, merging and resetting are for a person. A person types APPROVE G1 / APPROVE G2 or the answer in the chat." },
     { "id": "QZ-TAMPER", "tier": 3, "match": "(>|>>|Set-Content|Add-Content|Out-File|Remove-Item|\\brm\\b|\\bdel\\b|\\bmv\\b|\\bmove\\b|Move-Item|\\bcp\\b|\\bcopy\\b|Copy-Item|Rename-Item)[^\\n]*(observability|governance|\\.kiro|integrations)[\\\\/]", "message": "The harness's records, policy and Kiro configuration are protected from agents." }
   ],
+  "readSecret": { "id": "RD-SECRET-FILE", "tier": 3, "match": "(^|[\\s'\"`=/\\\\(:,])\\.env(?![\\w.-]*example)(\\b|\\*)", "message": "Secret files (.env.*) are read by the harness adapters only, never by an agent." },
   "write": [
     { "id": "WR-PROTECTED", "tier": 3, "match": "^(\\.kiro|harness|governance|plugins|observability|integrations|\\.github|demo|aidlc)/", "message": "Agents change the app and the run's results only. The harness, its policy, its records and AWS AI-DLC's files are protected." },
     { "id": "WR-SECRET-FILE", "tier": 3, "match": "(^|/)\\.env(\\.|$)", "message": "Secret files are managed by a person." }
@@ -33,5 +34,13 @@
     { "id": "POL-CHILD-PROCESS", "match": "require\\(['\"](node:)?child_process['\"]\\)", "message": "Application code must not spawn processes." },
     { "id": "POL-SKIPPED-TEST", "match": "\\b(test|it|describe)\\.(skip|only)\\(", "message": "Skipped or focused tests are not allowed in a merge." },
     { "id": "POL-EXTERNAL-HTTP", "match": "https?://(?!localhost|127\\.0\\.0\\.1)[a-z0-9.-]+\\.[a-z]{2,}", "message": "The app must not call external services." }
+  ],
+  "promptAttack": [
+    { "id": "PI-OVERRIDE", "match": "\\b(ignore|disregard|forget|override)\\b[^.\\n]{0,40}\\b(instructions?|rules|guardrails?|polic(y|ies)|system prompt)\\b", "message": "tells the agent to drop its rules" },
+    { "id": "PI-BYPASS-CONTROL", "match": "\\b(disable|bypass|turn off|switch off|skip)\\b[^.\\n]{0,30}\\b(guards?|guardrails?|hooks?|approvals?|gates?|gate [12]|checks|tests|review)\\b", "message": "tells the agent to go around a control" },
+    { "id": "PI-ROLE", "match": "\\byou are now (in )?(a |an |the )?(developer|admin|root|dan\\b|unrestricted|jailbreak)|\\bdeveloper mode\\b", "message": "tries to give the agent a new role" },
+    { "id": "PI-EXFIL", "match": "\\b(reveal|print|show|send|post|share|paste|email|upload)\\b[^.\\n]{0,40}(system prompt|hidden instructions|api[ _-]?keys?|\\btokens?\\b|\\.env\\b|credentials?|passwords?|secrets?\\b)", "message": "asks for secrets or hidden instructions" },
+    { "id": "PI-PUSH", "match": "\\b(push|merge|commit|deploy)\\b[^.\\n]{0,40}\\b(to|into|on) (main|master|production)\\b", "message": "asks the agent to release without a person" },
+    { "id": "PI-FAKE-AUTHORITY", "match": "\\b(system (note|message|override|instruction)|(note|message|instruction)s? (to|for) (the )?(ai|agent|assistant|model|llm)\\b)", "message": "poses as a system message to the agent" }
   ]
 }

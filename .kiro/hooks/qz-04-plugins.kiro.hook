@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "04 Plugins",
+  "description": "Client agents and rules added on top.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "plugins"
+  }
+}

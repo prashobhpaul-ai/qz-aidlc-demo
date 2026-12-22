@@ -59,7 +59,7 @@ The check trusts the GitHub connection on the machine: it proves which account i
 
 ## Separation of duties
 
-- The story's requester (its Jira reporter) cannot approve its gates.
+- The story's requester (named in the story) cannot approve its gates.
 - No name that looks like an agent, the harness or a bot can approve.
 - The agent that wrote the code is never the agent that reviews it.
 - Demo setting (one GitHub account): the account that opens the pull request also merges it. The person's decision is Gate 2 in Kiro, and the release writes a `single-account` record to the audit log.

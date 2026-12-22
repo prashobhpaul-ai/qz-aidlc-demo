@@ -528,6 +528,13 @@ async function ask() {
   c.event(run.runId, 'questions.asked', { stage, agent, count: r.added, dropped: r.dropped });
   audit.append('questions.asked', { run: run.runId, stage, agent, count: r.added });
   say(`${r.added} question(s) recorded for the person${r.dropped ? ` (${r.dropped} over the limit of ${clarify.MAX} were not recorded)` : ''}. They will be shown one at a time.`);
+  if ((c.config('model-routing.json').dispatch || 'inline') === 'inline') {
+    const q = clarify.open(run.runId);
+    say('Show the person this question exactly as printed, then stop. Nothing can change until they answer.\n');
+    say(clarify.render(q, clarify.load(run.runId).items.filter((x) => x.status !== 'dropped').length));
+    say('');
+    return;
+  }
   say('Stop now and reply exactly: QUESTIONS PENDING. Nothing can change until the person answers.');
 }
 
@@ -810,9 +817,10 @@ async function preflight() {
   try {
     const open = workitems.all().filter((w) => !w.labels.includes('done'));
     const seen = [];
-    for (const w of open) { const i = await tracker.get(w.key).catch((e) => { if (/404/.test(e.message)) return null; throw e; }); seen.push({ key: w.key, status: i ? i.status : 'missing' }); }
+    for (const w of open) { const i = await tracker.get(w.key).catch((e) => { if (/404/.test(e.message)) return null; throw e; }); seen.push({ key: w.key, status: i ? i.status : 'missing', made: !!w.alias }); }
     chk(`Jira (${ti.mode})`, seen.every((x) => x.status !== 'missing'), seen.map((x) => `${x.key} ${x.status}`).join(', '));
-    chk('open stories in To Do', running || seen.every((x) => /to do/i.test(x.status)), running ? `${run.key} is running` : `${seen.filter((x) => /to do/i.test(x.status)).length}/${seen.length}`);
+    const left = seen.filter((x) => !(x.made && /done/i.test(x.status))); // created stories that are finished stay finished
+    chk('open stories in To Do', running || left.every((x) => /to do/i.test(x.status)), running ? `${run.key} is running` : `${left.filter((x) => /to do/i.test(x.status)).length}/${left.length}`);
   } catch (e) { chk(`Jira (${ti.mode})`, false, e.message); }
   const gh = await scm.doctor();
   const ghFail = gh.rows.filter((r) => r.status === 'FAIL');

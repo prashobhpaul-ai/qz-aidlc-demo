@@ -57,7 +57,7 @@ function questionRules(run, stageId) {
         `If the story or the requirements leave a behaviour open, or two readings are possible, do not pick one yourself. ${left} question(s) left for this run (max ${clarify.MAX}).`,
         `1. Write the questions to \`${qfile}\` as a JSON list: \`[{"question": "...", "options": ["...", "...", "..."], "why": "one line"}]\`. 2 to 4 options each, short and distinct, the one you recommend first. Fewer, better questions.`,
         `2. Run: \`node harness/run.js ask ${qfile}\``,
-        '3. Stop at once and reply exactly: QUESTIONS PENDING. The harness puts the questions to the person one at a time and holds every change until they answer, then hands you this stage again with the answers.',
+        (c.config('model-routing.json').dispatch || 'inline') === 'inline' ? '3. Show the person the question it prints, exactly as printed, and stop. The harness holds every change until they answer, then hands you this stage again with the answers.' : '3. Stop at once and reply exactly: QUESTIONS PENDING. The harness puts the questions to the person one at a time and holds every change until they answer, then hands you this stage again with the answers.',
       ].join('\n')
       : `The ${clarify.MAX}-question limit for this run is reached. Write what is still unknown under "Open questions" with an owner; the person decides at the gate.`,
   ].join('\n');

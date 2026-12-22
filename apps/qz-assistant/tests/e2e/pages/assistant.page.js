@@ -1,4 +1,4 @@
-// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 18:26:36 +05:30
 'use strict';
 
 // Page object for the QualiZeal Assistant. Specs talk to the page only through these methods, so a change to the
@@ -14,6 +14,14 @@ class AssistantPage {
     this.askButton = page.locator('#ask');
     this.clearButton = page.locator('#clear');
     this.speakToggle = page.locator('#speak');
+    this.askAPersonButton = page.getByRole('button', { name: 'Ask a person' });
+    this.handoverCard = page.getByTestId('handover-card');
+  }
+
+  // Click "Ask a person" and wait for the handover card to appear.
+  async askAPerson() {
+    await this.askAPersonButton.click();
+    await expect(this.handoverCard).toBeVisible();
   }
 
   // Replace the browser's speech engine with a recorder, so tests can see what was spoken and stopped.

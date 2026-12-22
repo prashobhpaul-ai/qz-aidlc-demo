@@ -11,7 +11,7 @@ const integrity = require('./lib/integrity');
 const base = process.env.BASE_SHA || 'origin/main';
 const body = process.env.PR_BODY || '';
 const pol = c.config('policy.json');
-const rules = extensions.codePolicy();
+const rules = extensions.codePolicy(pol.codePolicy);
 const results = [];
 const add = (name, ok, detail) => { results.push({ name, ok, detail }); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`); if (!ok) console.log(`::error title=${name}::${detail}`); };
 

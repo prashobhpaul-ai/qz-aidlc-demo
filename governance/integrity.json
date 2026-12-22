@@ -1,6 +1,6 @@
 {
   "$comment": "Written by `node harness/run.js integrity write`. Checked by the compliance stage.",
-  "at": "2026-12-22T06:17:58.315Z",
+  "at": "2026-12-22T06:18:31.597Z",
   "aws": {
     ".kiro/agents/aidlc-aidlc.md": "5bba3fcc333b1286559690fabe2da5114e027110729e7afeef6f324e2fa8841b",
     ".kiro/agents/aidlc-architect-agent.md": "7c3ffeae5f97b1ee76a72a7d6c351af6b53c673c0b8398352b5f0ecff76cc402",
@@ -386,7 +386,7 @@
     ".kiro/hooks/qz-session-start.json": "634750baee1b963bd3792ecfaf85f2b0245c47f3f288353f8736a542636eeaea",
     ".kiro/skills/qz-harness/SKILL.md": "8cc08f6cff66f97d03faf1675988c24fcccc4ca66d351d5ceb19a24182cc01e5",
     ".kiro/steering/qz-harness.md": "eebd968683d44ee3cda146fc977769680f3595dc99acbecb3daf3719d5bd9324",
-    "harness/ci.js": "afb30136e81a5a9dfa990a803aaa8074bdbeda0baa9a1814d8791a80950565f6",
+    "harness/ci.js": "022a6a57817340667abdb8417643c6aaa619603164361961f2d660700a4751d4",
     "harness/dashboard/index.html": "dca0e3248d7807eaed62f6284d891bcf74b04f314513431e9024ec38e2a5b6c2",
     "harness/hooks/guard.js": "aca49c84ff65a76f063a1e90a068b693f1692ea96a7b4532df41d957d641f0ae",
     "harness/hooks/human-turn.js": "5da3b54a6b2c99f90607d83cf3a67ec089edff791b9d12c265f6218fa8f363a6",

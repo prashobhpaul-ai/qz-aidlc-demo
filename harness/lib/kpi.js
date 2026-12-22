@@ -50,7 +50,7 @@ function story(run) {
   const people = oversight.owners(run).filter((o) => o.doer === 'person' && o.state === 'done' && o.role);
   return {
     key: run.key, summary: run.summary, finished, release: run.release ? run.release.version : '',
-    total, wait, asked, traced, pass, all, lines: appLines(run),
+    total, wait, span: total === null ? '' : span(total), asked, traced, pass, all, lines: appLines(run),
     compliance: (comp.checks || []).length ? `${comp.checks.filter((x) => x.ok).length} of ${comp.checks.length}` : '',
     approvals: people.length, verified: people.filter((o) => o.verified).length,
   };

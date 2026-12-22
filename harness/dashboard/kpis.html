@@ -12,15 +12,16 @@
   section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 22px; min-width:0; }
   h1 { font-size:26px; margin:0; font-weight:650; } h2 { font-size:20px; margin:0; font-weight:650; }
   h3 { font-size:15px; margin:20px 0 10px; font-weight:600; color:var(--soft); }
-  p { margin:6px 0 0; } .soft { color:var(--soft); }
+  p { margin:6px 0 0; } .soft { color:var(--soft); } .facts + p { margin-top:14px; }
   .head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; }
   .status { color:var(--warn); font-weight:600; font-size:15px; }
   .shift { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
   .shift div { border:1px solid var(--line); border-radius:8px; padding:12px 15px; font-size:18px; }
   .shift .now { border-color:#2d6b51; }
   .shift b { display:block; font-size:14px; font-weight:600; color:var(--soft); } .shift .now b { color:var(--good); }
-  .facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+  .facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; }
   .facts strong { display:block; font-size:32px; line-height:1.2; font-weight:650; } .facts span { color:var(--soft); font-size:14.5px; display:block; }
+  .road { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; } .road div { border-top:3px solid var(--work); padding-top:8px; } .road div:last-child { border-top-style:dashed; } .road b { display:block; }
   .bars { display:grid; grid-template-columns:200px 1fr; gap:10px 16px; align-items:center; margin-top:16px; }
   .bars .track { position:relative; height:30px; }
   .bars i { position:absolute; top:4px; height:22px; border-radius:0 4px 4px 0; background:#3c4a6b; min-width:4px; }
@@ -57,6 +58,10 @@
     [['Before', x.before, ''], ['Now, with AI-DLC', x.after, 'now']].forEach(([t, v, k]) => { const d = el('div', k); d.append(el('b', '', t), el('span', '', v)); shift.append(d); });
     s.replaceChildren(h, shift, el('h3', '', x.factsTitle || 'What is proven so far'), facts(x.facts));
     if (x.next) s.append(el('p', 'soft', x.next));
+    if ((x.roadmap || []).length) {
+      const g = el('div', 'road'); x.roadmap.forEach((r) => { const d = el('div'); d.append(el('b', '', r.when), el('span', '', r.what)); g.append(d); });
+      s.append(el('h3', '', x.roadmapTitle), g);
+    }
     if ((x.other || []).length) s.append(el('h3', '', x.otherTitle), facts(x.other));
     if (x.source) s.append(el('p', 'soft', x.source));
   }
@@ -70,7 +75,7 @@
     row('Fair team', lead.fair[0], lead.fair[1], `${lead.fair[0]} to ${lead.fair[1]} hours`);
     row('Good team', lead.good[0], lead.good[1], `${lead.good[0]} to ${lead.good[1]} hours`);
     row('Elite team', 0, lead.elite, `under ${lead.elite} hours`);
-    row('This story', 0, s.total / 3600000, `${Math.max(1, Math.round(s.total / 60000))} minutes`, true);
+    row('This story', 0, s.total / 3600000, s.span, true);
     return g;
   }
 

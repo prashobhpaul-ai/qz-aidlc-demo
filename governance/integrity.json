@@ -1,6 +1,6 @@
 {
   "$comment": "Written by `node harness/run.js integrity write`. Checked by the compliance stage.",
-  "at": "2026-12-22T09:05:35.379Z",
+  "at": "2026-12-22T09:07:06.096Z",
   "aws": {
     ".kiro/agents/aidlc-aidlc.md": "e83de5ac55f8c3d3a69072e30260c0050e1f52c536750ed364089606e95e782a",
     ".kiro/agents/aidlc-architect-agent.md": "3b65d0334899fb3e7a29daeabeccf5fc15f498a536040c84e8c0056b3b0cccdd",
@@ -453,7 +453,7 @@
     ".kiro/steering/qz-harness.md": "eebd968683d44ee3cda146fc977769680f3595dc99acbecb3daf3719d5bd9324",
     "harness/ci.js": "022a6a57817340667abdb8417643c6aaa619603164361961f2d660700a4751d4",
     "harness/dashboard/index.html": "dca0e3248d7807eaed62f6284d891bcf74b04f314513431e9024ec38e2a5b6c2",
-    "harness/dashboard/kpis.html": "efcb0a64d296290d03134106d807db7828a4a3500acff1897b20f427a081a689",
+    "harness/dashboard/kpis.html": "f1df559f918f502779ae383705954da663bf0022aeb8d394feefbc45261a8878",
     "harness/hooks/guard.js": "aca49c84ff65a76f063a1e90a068b693f1692ea96a7b4532df41d957d641f0ae",
     "harness/hooks/human-turn.js": "5da3b54a6b2c99f90607d83cf3a67ec089edff791b9d12c265f6218fa8f363a6",
     "harness/hooks/payload.js": "c04687505a1edc720e9bda9c53083d73e515fcb6685c1d675f513a5bebbe5755",
@@ -469,7 +469,7 @@
     "harness/lib/gates.js": "90cba095c9c82a08cb2aa6b2bd58579df7b9d43cb4b24430c4cd1f37e55ee05a",
     "harness/lib/guard.js": "e98d0da98331dc1644f24bf5010637ac55bfccbb1c4bb85a87b540f4acc7db91",
     "harness/lib/integrity.js": "ecf02cbbe46e8138a83aad6a2b19dad0b2df51cd89921e1a1ed9fce9bb68ddd8",
-    "harness/lib/kpi.js": "a6614178871ef664288d900618db3f7dd2804931dd1ef72b8680fcfbedc8b0bb",
+    "harness/lib/kpi.js": "d7db9102e87309092ae2858c498270edf59303201a65b8d4eed126bbf06857b1",
     "harness/lib/oversight.js": "6d9444026807aa77bac576e8a4b22f2ff500a7a4ee5469e336fc92b8fb6a12ce",
     "harness/lib/report.js": "f311a051d8c724dc0889381dc83623181354442871fc0efad20f4556bffda287",
     "harness/lib/roles.js": "2d630640b182ec24028eaed737544fc5b4f0a6435ec5838fb613a42de65297a7",

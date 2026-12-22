@@ -1,10 +1,12 @@
 {
-  "$comment": "Copy to governance/client-results.local.json and fill in results you may show. The local file is git-ignored: client names and figures never reach the repository. Use measured results only, and mark each one as AI-DLC or as other work.",
+  "$comment": "Copy to governance/client-results.local.json and fill in results you may show. The local file is git-ignored: client names and figures never reach the repository. Measured results go under facts; estimates go under estimates and are shown as such. Mark each one as AI-DLC or as other work.",
   "client": "Client name",
   "status": "In progress",
   "before": "How the team worked before",
   "after": "How it works with AI-DLC",
   "facts": [{ "value": "0", "label": "what was counted" }],
+  "estimatesTitle": "Planning estimates, not measured yet",
+  "estimates": [{ "value": "about 0", "label": "what was estimated, and from what" }],
   "next": "What is measured next, and by whom",
   "roadmapTitle": "The journey, as planned",
   "roadmap": [{ "when": "Now", "what": "what is under way" }],

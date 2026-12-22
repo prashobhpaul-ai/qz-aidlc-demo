@@ -9,6 +9,7 @@ const integrity = require('./integrity');
 const tokens = require('./tokens');
 const testing = require('./testing');
 const extensions = require('./extensions');
+const decisions = require('./decisions');
 
 function run(r) {
   const R = `results/${r.runId}`;
@@ -20,7 +21,7 @@ function run(r) {
 
   const gates = c.readJson(path.join(c.runDir(r.runId), 'gates.json'), {});
   const g1 = gates.G1;
-  add('people passed the gates', !!(g1 && g1.status === 'approved' && g1.approvedBy && g1.approvedBy !== r.requester), g1 ? `G1 approved by ${g1.approvedBy}${g1.verified ? `, @${g1.login}, ${g1.roleName}` : `, ${g1.roleName || 'role'} not verified`} (${g1.via})` : 'G1 not approved');
+  add('people passed the gates', !!(g1 && g1.status === 'approved' && g1.approvedBy && g1.approvedBy !== r.requester && (g1.reason || !decisions.settings().requireReason)), g1 ? `G1 approved by ${g1.approvedBy}${g1.verified ? `, @${g1.login}, ${g1.roleName}` : `, ${g1.roleName || 'role'} not verified`} (${g1.via})${g1.reason ? ', reason kept' : ''}` : 'G1 not approved');
 
   const before = r.plan.stages.slice(0, r.plan.stages.findIndex((s) => s.id === 'compliance'));
   const notDone = before.filter((s) => r.stageStatus[s.id] !== 'done').map((s) => s.id);

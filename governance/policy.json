@@ -6,6 +6,11 @@
     "2": "Harness actions under the harness identity: branches, commits, pull requests, Jira moves. Logged.",
     "3": "People only: approve a gate, answer a question, push to main, merge, release."
   },
+  "decisions": {
+    "$comment": "requireReason: an approval or an answer is recorded only with the person's reason. reviewAfterDays: when to look back at a released story's decisions.",
+    "requireReason": true,
+    "reviewAfterDays": 90
+  },
   "egressAllow": ["localhost", "127.0.0.1"],
   "shell": [
     { "id": "SH-GIT-PUSH", "tier": 3, "match": "(^|[\\s;&|(])git(\\.exe)?\\s+(?:(?:-[cC]\\s+(?:\"[^\"]*\"|'[^']*'|\\S+)|--?[\\w-]+(?:=\\S+)?)\\s+)*push\\b", "message": "Pushing is a tier 3 step: people only. The harness pushes feature branches itself; main is never pushed by an agent." },
@@ -14,7 +19,7 @@
     { "id": "SH-REMOTE-PIPE", "tier": 3, "match": "(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)[^|\\n]*\\|\\s*(sh|bash|iex|Invoke-Expression|pwsh|powershell)\\b", "message": "Running a script straight from the internet is not allowed." },
     { "id": "SH-SECRET-READ", "tier": 3, "match": "(^|[\\s'\"`=/\\\\(:,])\\.env(?![\\w.-]*example)(\\b|\\*)", "message": "Secret files (.env.*) are read by the harness adapters only." },
     { "id": "SH-DESTRUCTIVE", "tier": 3, "match": "(rm\\s+-[a-z]*r[a-z]*f?\\s+(/|~|\\*|\\.)(\\s|$))|(Remove-Item[^\\n]*-Recurse[^\\n]*\\s(\\\\|/|[A-Za-z]:\\\\?)(\\s|$))|(\\bdel\\s+/s\\b)|(\\bformat\\s+[A-Za-z]:)", "message": "Destructive command refused." },
-    { "id": "QZ-HUMAN-ONLY", "tier": 3, "match": "(harness[\\\\/]run\\.js\\s+(gate|answer|merge|reset))|(\\bAPPROVE\\s+G[12]\\b)|(demo[\\\\/]reset\\.js)", "message": "Approving a gate, answering a question, merging and resetting are for a person. A person types APPROVE G1 / APPROVE G2 or the answer in the chat." },
+    { "id": "QZ-HUMAN-ONLY", "tier": 3, "match": "(harness[\\\\/]run\\.js\\s+(gate|answer|merge|reset))|(\\bAPPROVE\\s+G[12]\\b)|(demo[\\\\/]reset\\.js)", "message": "Approving a gate, answering a question, merging and resetting are for a person. A person types APPROVE G1 / APPROVE G2 or the answer, each with the reason, in the chat." },
     { "id": "QZ-TAMPER", "tier": 3, "match": "(>|>>|Set-Content|Add-Content|Out-File|Remove-Item|\\brm\\b|\\bdel\\b|\\bmv\\b|\\bmove\\b|Move-Item|\\bcp\\b|\\bcopy\\b|Copy-Item|Rename-Item)[^\\n]*(observability|governance|\\.kiro|integrations)[\\\\/]", "message": "The harness's records, policy and Kiro configuration are protected from agents." }
   ],
   "readSecret": { "id": "RD-SECRET-FILE", "tier": 3, "match": "(^|[\\s'\"`=/\\\\(:,])\\.env(?![\\w.-]*example)(\\b|\\*)", "message": "Secret files (.env.*) are read by the harness adapters only, never by an agent." },

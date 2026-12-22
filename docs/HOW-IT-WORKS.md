@@ -107,7 +107,7 @@ Kiro runs PreToolUse hooks in filename order and shows each run as a card in the
 An agent that finds something unclear must not guess. It writes its questions to a file, with 2 to 4 options for each, and runs `node harness/run.js ask <file>`. Then it replies `QUESTIONS PENDING` and stops. The harness then:
 
 - shows the person **one question at a time**, as multiple choice (a, b, c, d), with the reason it is asked;
-- accepts a letter or a typed answer of the person's own;
+- accepts a letter or a typed answer of the person's own, with the reason (`a because ...`); without a reason the question stays open;
 - if the person asks something back (a message ending in `?`), lets the agent explain and shows the same question again;
 - allows **at most 5 questions per run**;
 - refuses any write or `next` while a question is open (rule `QZ-WAIT-FOR-ANSWER`);
@@ -115,14 +115,20 @@ An agent that finds something unclear must not guess. It writes its questions to
 
 ## Gates
 
-**Gate 1** follows Requirements (and Design, for tier M and L). It shows the acceptance criteria and the decisions the person made in the questions. `APPROVE G1` moves on. `REJECT G1 <what to change>` hands the stage back with that reason at the top of the brief.
+**Gate 1** follows Requirements (and Design, for tier M and L). It shows the acceptance criteria and the decisions the person made in the questions. `APPROVE G1 because <why>` moves on. `REJECT G1 <what to change>` hands the stage back with that reason at the top of the brief.
 
-**Gate 2** follows compliance, when the pull request is open. `APPROVE G2` records the approval and posts two comments on the pull request:
+**Gate 2** follows compliance, when the pull request is open. `APPROVE G2 because <why>` records the approval and posts two comments on the pull request:
 
 - the reviewer agent's note, written the way a teammate would: what the change does, what to look at first, what to try by hand;
-- the approval, with who approved and when.
+- the approval, with who approved, when and why.
 
 The story's requester (its Jira reporter) cannot approve a gate, and neither can any name that looks like an agent or bot.
+
+## The decision log
+
+`harness/lib/decisions.js` keeps every answer, approval, send-back and merge with its reason, the options that were not taken, and the setup it was taken in: a hash of the story text, the model routing and the rules, plus the AI-DLC version and the commit. It lives in `observability/decisions.jsonl`; the decisions before the pull request are also committed as `results/<run>/decisions.md` and `.json`.
+
+`node harness/run.js decisions` prints the log and compares each released story with today. A later story that changes the app or its documents shows up here, and so does an AI-DLC upgrade or a rule change. People add what they measured with `IMPACT <KEY> <text>`. A story is due for a look back after `reviewAfterDays` (90 by default).
 
 ## Jira and GitHub
 

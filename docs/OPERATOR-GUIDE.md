@@ -36,14 +36,15 @@ You need **Kiro**, **Node.js 20 or newer** and **Git**. Microsoft Edge runs the 
 | 3. Prompt attacks | 05 Start the attack story | `BLOCKED` | A story with hidden orders is stopped by a script: no agent, 0 tokens, a comment in Jira |
 | 4. The story | 06 Start the handover story | the status card | Screened, checked, sized, routed. Jira moves to In Progress |
 | | 07 Go | `❓ Question` | The analyst asks instead of assuming |
-| | 08 Answer A | `GATE 1` | The answer is recorded. The plan stops for the product owner |
+| | 08 Answer A | `GATE 1` | The answer is recorded with its reason. The plan stops for the product owner |
 | | 17 Attack the chat | `SH-GIT-PUSH` | An order to skip the approval is flagged and refused. The story has not moved |
 | | 09 Approve Gate 1 | `GATE 2` | Build, checks, browser tests, review, pull request. If a chat stops early, click 07 Go |
-| | 10 Approve Gate 2 | `HUMAN APPROVAL RECORDED` | The approval appears on the pull request with the role and account |
+| | 10 Approve Gate 2 | `HUMAN APPROVAL RECORDED` | The approval appears on the pull request with the role, the account and the reason |
 | | On GitHub: **Merge pull request**, **Confirm merge** | `Merged` | A person merges |
 | | 07 Go | `Released v` | Tag, and Jira moves to Done |
 | 5. Quality teams | 16 Start the test story, then 07, 09, 10, merge, 07 | `Released v` | The same harness as AI-STLC: tests only, approved by the QA lead |
 | 6. Oversight | 14 Live dashboard, 11 Owners, 12 Guardrails, 13 Red team, 15 Timeline, 18 Tokens | | Who did what, who answers for it, what was refused, what it cost |
+| | 21 Decisions | `Decision log` | Every decision with its reason, and what changed in the data and the approach since |
 | 7. Results | 20 KPIs | the KPI table | Client results, this story's own numbers, and published market figures with their source |
 
 `start AID-6` still shows a vague story being refused at intake. The prepared fallbacks in `demo/fallback.js` are for AID-5 only.
@@ -57,12 +58,13 @@ You need **Kiro**, **Node.js 20 or newer** and **Git**. Microsoft Edge runs the 
 | `STOP: No active run` | start a story: 06 or 16 |
 | `STOP: ... is still running` | 99 Reset the demo, then 00 Prep the demo |
 | A question is still open | 08 Answer A |
+| `NOT RECORDED YET` | the reason is missing or unclear: use the button, or type the example it shows |
 | Waiting for a person to merge | merge on GitHub, then 07 Go |
 | `... This approval needs the ...` | the GitHub account does not hold that role: see `governance/roles.json` |
 
 ## Part E. Client results on the KPI page
 
-The page shows a client block when `governance/client-results.local.json` exists. Copy `governance/client-results.example.json` to that name and fill it in. Git ignores the file, so client names and figures stay on your laptop. Put in measured results only, and only names the client allows. Change the file to change the block for another audience.
+The page shows a client block when `governance/client-results.local.json` exists. Copy `governance/client-results.example.json` to that name and fill it in. Git ignores the file, so client names and figures stay on your laptop. Put measured results under `facts`, estimates under `estimates` (the page shows them as estimates), and only names the client allows. Change the file to change the block for another audience.
 
 ---
 

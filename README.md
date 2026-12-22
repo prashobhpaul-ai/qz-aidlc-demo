@@ -77,19 +77,26 @@ During the take, the only thing you do outside Kiro is **merge the pull request 
 
 ## What you type in Kiro chat
 
-With qz-conductor chosen, short lines are enough: `jira new` (creates the demo stories), `start handover`, `next` (one stage), `go` (keep going until a person is needed), `status`, `flows`, `roles`, `plugins`, `dashboard`, `owners`, `guardrails`, `redteam`, `kpis`, `app`, `tokens`, `timeline`, `tour`. The conductor runs the harness, shows the output, and hands each stage to the agent the harness names.
+With qz-conductor chosen, short lines are enough: `jira new` (creates the demo stories), `start handover`, `next` (one stage), `go` (keep going until a person is needed), `status`, `flows`, `roles`, `plugins`, `dashboard`, `owners`, `decisions`, `guardrails`, `redteam`, `kpis`, `app`, `tokens`, `timeline`, `tour`. The conductor runs the harness, shows the output, and hands each stage to the agent the harness names.
 
 Only a person can type these, and the harness takes them only from your own message:
 
 | You type | What happens |
 |---|---|
-| `a`, `b`, `c`, `d` or your own words | Answers the open clarifying question |
+| `a because <why>`, or your own words and `because <why>` | Answers the open clarifying question and keeps your reason |
 | a question ending in `?` | The agent explains, then shows the same question again |
-| `APPROVE G1` / `REJECT G1 <what to change>` | Passes or sends back the plan |
-| `APPROVE G2` / `REJECT G2 <what to change>` | Approves the pull request in Kiro, or sends it back |
+| `APPROVE G1 because <why>` / `REJECT G1 <what to change>` | Passes or sends back the plan |
+| `APPROVE G2 because <why>` / `REJECT G2 <what to change>` | Approves the pull request in Kiro, or sends it back |
+| `IMPACT <KEY> <what you measured>` | After a release: adds the result people saw to that story's decisions |
 | `PREP DEMO` / `RESET DEMO` | Prepares or resets the demo |
 
+## Every decision keeps its reason
+
+An approval or an answer without a reason is not recorded: the harness says what is missing and keeps waiting. The reason goes to the audit chain, the Jira story and the pull request. `decisions` lists every decision with its reason, who took it and in which role, and then what has changed since the release: the data (the story text, the documents the app answers from), the approach (AI-DLC version, model routing, rules, app code), and the impact people entered next to the outcome the story promised. The setting is `decisions` in `governance/policy.json`.
+
 ## Honest limitations
+
+- **The decision log shows change, not cause.** It tells you that the data or the approach is different from the day of the decision. Whether the decision still holds is for a person to judge. Business impact is what people type in; the harness does not measure it.
 
 - **Token counts are estimates.** Kiro does not give token counts to scripts. The harness measures every text it hands an agent or sees an agent produce and divides by 3.8 characters per token. The billed figure is Kiro credits: read them off the chat and record them with `credits <stage> <n>`. The "cost index" compares routes using list prices; it is not a bill. See [docs/MODEL-SELECTION-AND-TOKENS.md](docs/MODEL-SELECTION-AND-TOKENS.md).
 - **Prepared fallbacks.** If a live agent overruns on a call, `node demo/fallback.js <stage>` applies a prepared output for AID-5. It is recorded as a fallback and its tokens are shown as projected, never as model work. The prepared outputs assume you answer (a) to each question.

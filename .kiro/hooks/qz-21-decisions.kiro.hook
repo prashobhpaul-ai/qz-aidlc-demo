@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "name": "21 Decisions",
+  "description": "Every decision with its reason, and what has changed since.",
+  "version": "1",
+  "when": {
+    "type": "userTriggered"
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "decisions"
+  }
+}

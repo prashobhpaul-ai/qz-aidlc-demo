@@ -66,7 +66,7 @@ function questionRules(run, stageId) {
 function answersBlock(run) {
   const a = clarify.summary(run.runId);
   if (!a.length) return '';
-  return ['## Answers from the person (use them; do not ask these again)', ...a.map((x) => `- Q${x.n}: ${x.question} → **${x.answer}** (${x.by})`)].join('\n');
+  return ['## Answers from the person (use them; do not ask these again)', ...a.map((x) => `- Q${x.n}: ${x.question} → **${x.answer}** (${x.by})${x.reason ? `. Why: ${x.reason}` : ''}`)].join('\n');
 }
 
 function header(run, st, active) {

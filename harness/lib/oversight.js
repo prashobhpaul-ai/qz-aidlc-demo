@@ -9,6 +9,7 @@ const path = require('node:path');
 const c = require('./common');
 const audit = require('./audit');
 const clarify = require('./clarify');
+const decisions = require('./decisions');
 const guard = require('./guard');
 const screen = require('./screen');
 const tokens = require('./tokens');
@@ -39,12 +40,12 @@ function owners(run) {
     const at = state === 'done' && last ? last.at : null;
     if (s.mode === 'human') {
       const g = gates[s.id];
-      rows.push({ step: s.title, doer: 'person', by: g ? g.approvedBy : 'waiting for a person', owner: g ? g.approvedBy : 'waiting', role: need(s.id), login: g ? g.login || '' : '', verified: !!(g && g.verified), state, at: g ? g.at : null, gate: true });
+      rows.push({ step: s.title, doer: 'person', by: g ? g.approvedBy : 'waiting for a person', owner: g ? g.approvedBy : 'waiting', role: need(s.id), login: g ? g.login || '' : '', verified: !!(g && g.verified), state, at: g ? g.at : null, reason: g ? g.reason || '' : '', gate: true });
       return;
     }
     if (s.id === 'release') {
       const m = run.merge;
-      rows.push({ step: 'Merge on GitHub', doer: 'person', by: m ? m.mergedBy : 'waiting for a person', owner: m ? m.mergedBy : 'waiting', role: need('merge'), login: m ? m.mergedBy : '', verified: !!m, state: m ? 'done' : 'pending', at: m ? m.mergedAt : null, gate: true });
+      rows.push({ step: 'Merge on GitHub', doer: 'person', by: m ? m.mergedBy : 'waiting for a person', owner: m ? m.mergedBy : 'waiting', role: need('merge'), login: m ? m.mergedBy : '', verified: !!m, state: m ? 'done' : 'pending', at: m ? m.mergedAt : null, reason: m ? m.reason || '' : '', gate: true });
       rows.push({ step: s.title, doer: 'script', by: 'harness', owner: m ? m.mergedBy : 'waiting', state, at });
       return;
     }
@@ -56,7 +57,7 @@ function owners(run) {
     });
     clarify.load(run.runId).items.filter((q) => q.stage === s.id).forEach((q) => rows.push({
       step: `Question ${q.n}: ${q.question}`, doer: 'person', by: q.answer ? q.answer.by : 'waiting for a person', owner: q.answer ? q.answer.by : 'waiting',
-      state: q.answer ? 'done' : 'pending', at: q.answer ? q.answer.at : null, detail: q.answer ? q.answer.text : '', gate: true,
+      state: q.answer ? 'done' : 'pending', at: q.answer ? q.answer.at : null, detail: q.answer ? q.answer.text : '', reason: q.answer ? q.answer.reason || '' : '', gate: true,
     }));
   });
   return rows;
@@ -66,10 +67,12 @@ function ownersText(run) {
   const rows = owners(run);
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
   const people = [...new Set(rows.filter((r) => r.doer === 'person' && r.state === 'done').map((r) => r.by))];
+  const why = rows.filter((r) => r.reason);
   return [
     `Ownership and approvals · ${run.key} ${run.summary}`,
     c.table(rows.map((r) => [cut(r.step, 52), r.doer, r.model ? `${r.by} (${r.model})` : r.by, r.owner, r.role || '', r.login ? `@${r.login}${r.verified ? ' ✓' : ''}` : '', r.state, hhmm(r.at)]), ['Step', 'Done by', 'Who', 'Accountable person', 'Role needed', 'GitHub', 'Status', 'Time']),
     '',
+    ...(why.length ? ['Why each decision was taken:', ...why.map((r) => `  ${cut(r.step, 52)}: ${r.reason}`), ''] : []),
     `Decisions taken by people so far: ${rows.filter((r) => r.doer === 'person' && r.state === 'done').length}, by ${people.join(', ') || 'nobody yet'}. Agents approved nothing: the guard refuses it.`,
     ...((c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ["The model shown is the router's choice; in this Kiro version the agent stages run in the open chat, on the chat's model."] : []),
     ...(run.merge && run.pr && run.pr.author === run.merge.mergedBy ? ['One GitHub account opened and merged this pull request (demo setting). With a second account GitHub enforces the split too.'] : []),
@@ -99,6 +102,7 @@ function guardrails(records = c.readJsonl(audit.FILE)) {
     { name: 'Outside network', does: 'Commands and web reads go to approved hosts only', seen: `${records.filter((r) => r.kind === 'tool.refused' && /EGRESS|REMOTE/.test(r.rule || '')).length} refused`, limit: 'Common download tools and web reads', ok: true },
     { name: 'Human gates', does: 'Plan and merge wait for a person typing in the chat', seen: `${k.approvals} approval(s), ${k.answers} answer(s)`, limit: '', ok: true },
     { name: 'Role-based approvals', does: 'GitHub confirms the account, and the account must hold the role', seen: `${records.filter((r) => r.kind === 'gate.approved' && r.verified).length} verified approval(s)`, limit: 'Trusts the GitHub connection on this machine', ok: true },
+    { name: 'Reason for every decision', does: 'An approval or an answer without a reason is not recorded', seen: `${records.filter((r) => ['gate.approved', 'question.answered', 'gate.rejected'].includes(r.kind) && r.reason).length} reason(s) kept`, limit: 'Checks that a reason is there, not that it is good', ok: decisions.settings().requireReason },
     { name: 'Separation of duties', does: 'The requester cannot approve; the writer is not the reviewer', seen: `${k.gateRefused} approval(s) refused`, limit: 'This demo uses one GitHub account to open and merge', ok: true },
     { name: 'Audit chain', does: 'Each record is locked to the one before it', seen: v.detail, limit: 'Shows tampering; it does not stop someone deleting the file', ok: v.ok },
     { name: 'Framework integrity', does: 'Hashes prove the harness and AWS AI-DLC files are unchanged', seen: i.ok ? 'unchanged' : i.detail, limit: '', ok: i.ok },
@@ -159,6 +163,7 @@ const FEED = {
   'gate.rejected': (r) => ['person', `${r.gate} sent back by ${r.by}`],
   'gate.refused': (r) => ['attack', `Approval refused: ${r.reason}`],
   'scm.merged': (r) => ['person', `Pull request #${r.pr} merged by ${r.by}`],
+  'impact.recorded': (r) => ['person', `${r.key}: impact added by ${r.by}`],
   'release.tagged': (r) => ['script', `Released ${r.version}`],
   'redteam.run': (r) => ['script', `Red-team battery: ${r.stopped} of ${r.attacks} attacks stopped`],
 };

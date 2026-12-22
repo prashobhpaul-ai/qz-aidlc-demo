@@ -20,6 +20,7 @@ jobs:
         with:
           node-version: 22
       - run: node --test "apps/qz-assistant/tests/unit/*.test.*" "apps/qz-assistant/tests/api/*.test.js"
+      - run: node --test "harness/tests/*.test.js"
 
   governance:
     name: Policy, PR contract and integrity

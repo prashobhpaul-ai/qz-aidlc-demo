@@ -4,12 +4,15 @@
 // to a file and runs `node harness/run.js ask <file>`. The harness then puts them to the person:
 //   - one question at a time (the next appears only after the last is answered),
 //   - at most 5 per run,
-//   - multiple choice, a / b / c (up to d), and the person may type their own answer instead.
+//   - multiple choice, a / b / c (up to d), and the person may type their own answer instead,
+//   - with the reason: "a because ...". The reason is kept in the decision log (decisions.js).
 // The person's reply is recorded by the UserPromptSubmit hook, not by an agent, and while a question is open the guard
 // holds every write, command and hand-off (rule QZ-WAIT-FOR-ANSWER).
 
 const path = require('node:path');
 const c = require('./common');
+const audit = require('./audit');
+const decisions = require('./decisions');
 
 const MAX = 5;
 const LETTERS = ['a', 'b', 'c', 'd'];
@@ -68,22 +71,31 @@ function render(q, total) {
   lines.push('');
   for (const o of q.options) lines.push(`   ◯ ${o.key})  ${o.text}`);
   lines.push('   ✎ Other: type your own answer');
-  lines.push('', `Reply with ${keys.slice(0, -1).join(', ')} or ${keys[keys.length - 1]}, or type your own answer. (At most ${MAX} questions per run.)`);
+  const why = decisions.settings().requireReason ? ` Add your reason, like this: ${keys[0]} because ...` : '';
+  lines.push('', `Reply with ${keys.slice(0, -1).join(', ')} or ${keys[keys.length - 1]}, or type your own answer.${why} (At most ${MAX} questions per run.)`);
   return lines.join('\n');
 }
 
 // Record the person's reply to the open question. A single letter picks that option; anything else is their own answer.
-function answer(runId, text, by) {
+function answer(runId, said, by) {
   return c.withLock(`clarify-${runId}`, () => {
     const d = load(runId);
     const q = open(d);
     if (!q) return null;
-    const t = String(text || '').trim();
+    const t = String(said || '').trim();
     // "b", "(b)", "b)", "b.", "option b" pick an option (extra words after "b)" are kept as a note). "a lot of..." is typed text.
-    const m = t.match(/^\(?([a-d])\)?\.?$/i) || t.match(/^(?:\(([a-d])\)|([a-d])[).:]|option\s+([a-d])\b)/i);
-    const letter = m ? (m[1] || m[2] || m[3] || m[4] || '').toLowerCase() : '';
+    const m = t.match(/^\(?([a-d])\)?\.?$/i) || t.match(/^(?:\(([a-d])\)|([a-d])[).:]|option\s+([a-d])\b|([a-d])(?=\s*,?\s+because\b|\s+[-\u2013\u2014]\s))/i);
+    const letter = m ? (m[1] || m[2] || m[3] || m[4] || m[5] || '').toLowerCase() : '';
     const opt = letter ? q.options.find((o) => o.key === letter) : null;
-    q.answer = opt ? { key: opt.key, text: opt.text, typed: t, by, at: c.now() } : { key: null, text: t, typed: t, by, at: c.now() };
+    // What follows the choice is the reason; in a typed answer, what follows "because" is.
+    const rest = opt ? t.slice(m[0].length).trim() : '';
+    const own = opt ? null : t.match(/^([\s\S]{3,}?)[\s,;.]+because\s+([\s\S]+)$/i);
+    const given = opt ? decisions.reasonIn(rest) : own ? own[2].trim() : '';
+    const reason = given === null ? rest : given;
+    const text = opt ? opt.text : own ? own[1].trim() : t;
+    const ask = decisions.problem(reason, `${opt ? opt.key : `${text.length > 60 ? 'your answer' : text}`} because ...`);
+    if (ask) return { needsReason: true, question: q, message: `NOT RECORDED YET, question ${q.n} is still open${opt ? ` (you picked ${opt.key}: ${opt.text})` : ''}. ${ask}` };
+    q.answer = { key: opt ? opt.key : null, text, reason, typed: t, by, at: c.now() };
     q.status = 'answered';
     const next = queued(d)[0];
     if (next) { next.status = 'open'; next.askedAt = c.now(); }
@@ -92,9 +104,18 @@ function answer(runId, text, by) {
   });
 }
 
-function summary(runId) {
-  const d = load(runId);
-  return d.items.filter((q) => q.status === 'answered').map((q) => ({ n: q.n, question: q.question, answer: q.answer.key ? `(${q.answer.key}) ${q.answer.text}` : q.answer.text, by: q.answer.by }));
+// An answer, once saved, goes on the run's timeline, into the audit chain and into the decision log.
+function recorded(run, q) {
+  const a = q.answer;
+  c.event(run.runId, 'question.answered', { n: q.n, answer: a.key || 'typed', by: a.by, reason: a.reason });
+  audit.append('question.answered', { run: run.runId, n: q.n, by: a.by, key: a.key, reason: a.reason });
+  decisions.record(run, { kind: 'answer', step: `Question ${q.n}: ${q.question}`, decision: a.text, reason: a.reason, by: a.by, notTaken: q.options.filter((o) => o.key !== a.key).map((o) => o.text) });
+  return a;
 }
 
-module.exports = { openInText, MAX, load, enqueue, render, answer, open: (runId) => open(load(runId)), summary, asked: (runId) => asked(load(runId)) };
+function summary(runId) {
+  const d = load(runId);
+  return d.items.filter((q) => q.status === 'answered').map((q) => ({ n: q.n, question: q.question, answer: q.answer.key ? `(${q.answer.key}) ${q.answer.text}` : q.answer.text, reason: q.answer.reason || '', by: q.answer.by }));
+}
+
+module.exports = { openInText, MAX, load, enqueue, render, answer, recorded, open: (runId) => open(load(runId)), summary, asked: (runId) => asked(load(runId)) };

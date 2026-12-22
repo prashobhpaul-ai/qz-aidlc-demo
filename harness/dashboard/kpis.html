@@ -57,6 +57,7 @@
     const shift = el('div', 'shift');
     [['Before', x.before, ''], ['Now, with AI-DLC', x.after, 'now']].forEach(([t, v, k]) => { const d = el('div', k); d.append(el('b', '', t), el('span', '', v)); shift.append(d); });
     s.replaceChildren(h, shift, el('h3', '', x.factsTitle || 'What is proven so far'), facts(x.facts));
+    if ((x.estimates || []).length) s.append(el('h3', '', x.estimatesTitle || 'Estimates, not measured yet'), facts(x.estimates));
     if (x.next) s.append(el('p', 'soft', x.next));
     if ((x.roadmap || []).length) {
       const g = el('div', 'road'); x.roadmap.forEach((r) => { const d = el('div'); d.append(el('b', '', r.when), el('span', '', r.what)); g.append(d); });

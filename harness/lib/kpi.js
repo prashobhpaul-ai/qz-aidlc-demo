@@ -94,4 +94,4 @@ function text() {
   ].join('\n');
 }
 
-module.exports = { PAGE, publish, text, data, waiting, span };
+module.exports = { PAGE, story, publish, text, data, waiting, span };

@@ -9,6 +9,7 @@ const tokens = require('./tokens');
 const clarify = require('./clarify');
 const stagesLib = require('./stages');
 const flows = require('./flows');
+const decisions = require('./decisions');
 
 const short = (m) => (m && m.label ? m.label.replace(/^Claude /, '') : '-');
 // While Kiro runs every stage in the open chat, the router's model is a plan, not what ran: never present it as the doer.
@@ -68,7 +69,7 @@ function card(run) {
   const next = run.plan.stages.find((s) => !['done', 'skipped'].includes(run.stageStatus[s.id]));
   let stage;
   if (a) stage = `${stageIcon(a.id)}${stagesLib.forRun(run, a.id).title} · ${stagesLib.forRun(run, a.id).phase} · ${agentIcon(a.agent)}${a.agent}`;
-  else if (next && next.mode === 'human') stage = `${stageIcon(next.id)}${next.title} · waiting for you (type APPROVE ${next.id})`;
+  else if (next && next.mode === 'human') stage = `${stageIcon(next.id)}${next.title} · waiting for you (type APPROVE ${next.id}${decisions.settings().requireReason ? ' because ...' : ''})`;
   else if (next) stage = `${stageIcon(next.id)}${next.title} · ${next.phase} · next`;
   else stage = `${ic ? '🏁 ' : ''}Run complete${run.release ? ` · released ${run.release.version}` : ''}`;
   const t = tokens.report(run);
@@ -182,15 +183,15 @@ function prEvidence(run, comp, checks, testRun) {
     '| | |', '|---|---|',
     `| Jira | [${run.key}](${run.jiraUrl}) ${run.summary} |`,
     `| Tier and route | ${run.tier}: ${route} |`,
-    `| Clarifications | ${answers.length ? answers.map((a) => `Q${a.n} → ${a.answer}`).join('<br>') : 'none needed'} |`,
+    `| Clarifications | ${answers.length ? answers.map((a) => `Q${a.n} → ${decisions.md(a.answer)}${a.reason ? `. Why: ${decisions.md(a.reason)}` : ''}`).join('<br>') : 'none needed'} |`,
     `| Flow | ${flows.of(run).name} |`,
-    `| Gate 1 | approved by ${g1.approvedBy || '-'}${g1.login ? ` (@${g1.login}, ${g1.roleName})` : ''} in Kiro |`,
+    `| Gate 1 | approved by ${g1.approvedBy || '-'}${g1.login ? ` (@${g1.login}, ${g1.roleName})` : ''} in Kiro${g1.reason ? `. Why: ${decisions.md(g1.reason)}` : ''} |`,
     ...(checks ? [`| Checks | ${checks.results.filter((x) => x.ok).length}/${checks.results.length} pass: ${checks.results.map((x) => x.name).join(', ')} |`] : []),
     `| Tests | unit + API ${testRun.unit.pass}/${testRun.unit.total}; end to end ${testRun.e2e.ran ? `${testRun.e2e.passed}/${testRun.e2e.total} (${testRun.e2e.browser})` : 'not run'} |`,
     `| Compliance | ${comp.checks.filter((x) => x.ok).length}/${comp.checks.length}: ${comp.checks.map((x) => x.name).join(', ')} |`,
     `| Tokens so far | ~${c.fmtInt(t.total.tokens)} estimated (baseline ~${c.fmtInt(t.baseline.tokens)}) |`,
     '',
-    'Merging is a human decision: approve in Kiro (`APPROVE G2`), then a person merges here. Agents never push to main, approve or merge.',
+    'Merging is a human decision: approve in Kiro (`APPROVE G2` and why), then a person merges here. Agents never push to main, approve or merge.',
     '',
     `<sub>Opened by the QualiZeal harness · QZ-Run: ${run.runId} · trace ${run.traceId}</sub>`,
   ].join('\n');

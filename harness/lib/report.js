@@ -32,6 +32,8 @@ const STAGE_ICON = { intake: '📥', route: '🧭', requirements: '📝', design
 const AGENT_ICON = { 'qz-conductor': '🎼', 'qz-analyst': '🔎', 'qz-architect': '📐', 'qz-developer': '💻', 'qz-developer-pro': '💻', 'qz-automation': '🤖', 'qz-reviewer': '🧐' };
 const iconsOn = () => c.config('display.json').icons !== false;
 const icon = (map, k) => (iconsOn() && map[k] ? `${map[k]} ` : '');
+const EVENT_ICON = { attack: '🚨', guard: '🛡️', person: '👤', script: '⚙️' };
+const eventIcon = (id) => icon(EVENT_ICON, id);
 const stageIcon = (id) => icon(STAGE_ICON, id);
 const agentIcon = (id) => icon(AGENT_ICON, id);
 
@@ -202,4 +204,4 @@ function runSummaryMarkdown(run, rel) {
   ].join('\n');
 }
 
-module.exports = { card, BANNER, stageIcon, agentIcon, planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };
+module.exports = { icon: eventIcon, card, BANNER, stageIcon, agentIcon, planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };

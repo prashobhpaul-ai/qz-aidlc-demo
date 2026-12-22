@@ -51,7 +51,7 @@ Each command the person or conductor runs moves the story one step:
 
 | Agent | Triggered when | Model size | May write |
 |---|---|---|---|
-| qz-conductor | You choose it in Kiro chat and say `start AID-5`, `next` and so on | the chat's model | nothing: it runs the harness and delegates |
+| qz-conductor | You choose it in Kiro chat and say `start AID-18`, `next` or `go` and so on | the chat's model | nothing: it runs the harness and delegates |
 | qz-analyst | `next` reaches Requirements | small | `results/<run>/requirements.md`, its questions file |
 | qz-architect | Design, for tier M and L; also stands in as analyst or reviewer for tier L | large | `results/<run>/design.md` |
 | qz-developer | `next` reaches Build for tier S and M | medium | the app's source and unit/API tests |

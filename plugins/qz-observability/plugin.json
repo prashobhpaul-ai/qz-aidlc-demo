@@ -1,11 +1,11 @@
 {
   "name": "qz-observability",
-  "version": "1.0.0",
-  "description": "What happened, who did it, on which model, at what cost: the run timeline, the hand-off ledger, the token meter (per stage, per phase, total, against a no-harness baseline), and the reports posted on the pull request and the Jira story.",
+  "version": "1.1.0",
+  "description": "What happened, who did it, on which model, at what cost: the run timeline, the hand-off ledger, the token meter (per stage, per phase, total, against a no-harness baseline), the ownership view, the live dashboard, and the reports posted on the pull request and the Jira story.",
   "why": "Kiro hands no token counts to scripts; the harness measures every brief, context file, tool call and agent reply itself, so model selection and context packing can be shown, not claimed.",
   "contributes": {
     "hooks": [".kiro/hooks/qz-log-subagent.json"],
-    "code": ["harness/hooks/subagent.js", "harness/lib/tokens.js", "harness/lib/report.js", "harness/lib/common.js"]
+    "code": ["harness/hooks/subagent.js", "harness/lib/tokens.js", "harness/lib/report.js", "harness/lib/common.js", "harness/lib/oversight.js", "harness/dashboard/index.html"]
   },
   "triggers": {
     "PostToolUse (hand-offs)": "every time a custom agent finishes",

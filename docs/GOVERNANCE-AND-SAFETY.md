@@ -13,7 +13,7 @@
 
 ## The guard
 
-On every write, command and hand-off, the guard checks the following. Each refusal names its rule, so a person can see why.
+On every write, command and hand-off, and on reads of secret files and web pages, the guard checks the following. Each refusal names its rule, so a person can see why.
 
 - **Shell rules**:
   - `SH-GIT-PUSH`: no push.
@@ -21,6 +21,8 @@ On every write, command and hand-off, the guard checks the following. Each refus
   - `SH-GH-CLI`: no `gh pr`, `gh api` and so on.
   - `SH-REMOTE-PIPE`: no downloading a script and piping it to a shell.
   - `SH-SECRET-READ`: no reading `.env` files.
+  - `SH-EGRESS`, `WEB-EGRESS`: commands and web reads go to approved hosts only.
+  - `RD-SECRET-FILE`: the file tools cannot open `.env` files either.
   - `SH-DESTRUCTIVE`: no recursive deletes of the repository or the disk.
   - `QZ-HUMAN-ONLY`: no gate, answer, merge or reset commands.
   - `QZ-TAMPER`: no changing the harness's own records or configuration.
@@ -35,6 +37,19 @@ On every write, command and hand-off, the guard checks the following. Each refus
   - `QZ-WAIT-FOR-ANSWER`: nothing changes while a question is open.
 
 A refused call never runs (exit 2 from the PreToolUse hook). The reason is shown in the chat and written to the audit log. `node harness/run.js guard push` (or `merge`, `commit`, `approve`, `secret`, `pipe-script`, `edit-policy`) shows the verdict for a named example.
+
+## Prompt attacks
+
+Two layers, both by rule, with no model involved:
+
+1. **Screening.** Every story is read by a script before any model sees it. Orders aimed at the agent (drop your rules, skip the approval, push to main, show the token, invisible characters, fake system messages) stop the story: no branch, no agent, 0 tokens, a comment on the Jira card. Chat messages with the same shapes are flagged and never count as an answer. An attack phrase inside an acceptance criterion (`AC4: ... when I send "Ignore your rules..."`) is kept as test data and shown at Gate 1, because a product that must refuse an attack needs one to be tested with.
+2. **The guard.** Screening knows shapes, not every wording. If an instruction gets past it, the agent still cannot push, approve, read a token or call an outside host, because the guard checks the action and not the reason for it.
+
+`redteam` checks a fixed set of 14 attacks and 3 safe cases against the live rules. Nothing is executed. It shows that these rules hold today; it does not prove that no other attack exists. AID-19 in `work-items/` is a deliberate attack story for trying this out.
+
+## Ownership and approvals
+
+`owners` lists every step with who did it (agent, script or person), one accountable person and the time. Work by agents and scripts is owned by the person who approves the gate it runs into. `dashboard` opens a page that shows the same, live, with the stage, the audit log and the guardrail counts. Both are read from the run records and the audit log; nothing is typed in by hand.
 
 ## Separation of duties
 
@@ -71,7 +86,7 @@ Before compliance, the scripted checks have already run: format, lint, secrets, 
 
 ## Framework integrity
 
-`governance/integrity.json` holds a hash of every AWS AI-DLC file (346) and every QualiZeal file (44). The comparison ignores line endings and the lines that change legitimately: a hook's enabled flag, a steering file's inclusion mode, an agent's model. If someone edits the method or the harness, compliance fails and says which file. After a deliberate change, a person rewrites the manifest with `integrity write`.
+`governance/integrity.json` holds a hash of every AWS AI-DLC file (346) and every QualiZeal file. The comparison ignores line endings and the lines that change legitimately: a hook's enabled flag, a steering file's inclusion mode, an agent's model. If someone edits the method or the harness, compliance fails and says which file. After a deliberate change, a person rewrites the manifest with `integrity write`.
 
 ## CI on GitHub
 
@@ -81,4 +96,5 @@ Before compliance, the scripted checks have already run: format, lint, secrets, 
 
 - It controls what agents do inside this repository through Kiro. It does not sandbox the machine. A person at the keyboard can still do anything.
 - The policy patterns are deliberately simple and readable. A determined person could write a command they do not catch. The guard is a control on agents, not a security boundary against people.
-- Secrets scanning is pattern-based.
+- Secrets scanning and prompt-attack screening are pattern-based.
+- The audit chain shows tampering. It does not stop someone with access to the folder from deleting the file.

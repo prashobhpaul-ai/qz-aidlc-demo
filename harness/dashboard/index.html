@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-DLC live run</title>
+<style>
+  :root { --bg:#0f1420; --card:#182033; --line:#2a3550; --ink:#f3f6fc; --soft:#aeb9cf; --good:#4cc38a; --work:#6cb2ff; --warn:#f5b83d; --bad:#ff7a70; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.4 "Segoe UI",system-ui,sans-serif; }
+  header { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; padding:14px 18px 10px; }
+  h1 { font-size:21px; margin:0; font-weight:650; }
+  header .meta { color:var(--soft); }
+  .live { margin-left:auto; color:var(--soft); font-size:13px; }
+  .live b { color:var(--good); }
+  main { display:grid; gap:12px; padding:0 18px 18px; grid-template-columns:repeat(12,1fr); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; min-width:0; }
+  h2 { font-size:13px; font-weight:600; color:var(--soft); margin:0 0 8px; }
+  .banner { grid-column:1/-1; border-left:5px solid var(--warn); font-size:16px; }
+  .banner.attack { border-left-color:var(--bad); }
+  .banner small { display:block; color:var(--soft); font-size:13px; margin-top:3px; overflow-wrap:anywhere; }
+  .stages { grid-column:1/-1; }
+  .stages ol { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:7px; }
+  .stages li { border:1px solid var(--line); border-radius:8px; padding:7px 9px; min-height:62px; font-size:13px; color:var(--soft); }
+  .stages li b { display:block; color:var(--ink); font-weight:600; line-height:1.25; }
+  .stages li.done { border-color:#2d6b51; } .stages li.done i { color:var(--good); }
+  .stages li.working { border-color:var(--work); background:#1c2c48; } .stages li.working i { color:var(--work); }
+  .stages li.failed { border-color:var(--bad); } .stages li.failed i { color:var(--bad); }
+  .stages li.wait { border-color:var(--warn); } .stages li.wait i { color:var(--warn); }
+  .stages i { font-style:normal; }
+  .tiles { grid-column:1/-1; background:none; border:0; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 13px; }
+  .tile strong { display:block; font-size:27px; font-weight:650; line-height:1.15; }
+  .tile span { color:var(--soft); font-size:13px; }
+  .own { grid-column:span 7; } .feed { grid-column:span 5; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th { text-align:left; color:var(--soft); font-weight:500; padding:4px 8px 6px 0; }
+  td { padding:5px 8px 5px 0; border-top:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
+  tr.person td:first-child { font-weight:650; }
+  td.t, .feed time { color:var(--soft); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .feed ul { list-style:none; margin:0; padding:0; max-height:560px; overflow:hidden; }
+  .feed li { display:grid; grid-template-columns:66px 74px 1fr; gap:6px; padding:5px 0; border-top:1px solid var(--line); font-size:13.5px; }
+  .feed li span:last-child { overflow-wrap:anywhere; }
+  .tag { font-size:12px; } .tag.attack { color:var(--bad); font-weight:650; } .tag.person { color:var(--warn); font-weight:650; } .tag.agent { color:var(--work); } .tag.script, .tag.start { color:var(--soft); }
+  footer { color:var(--soft); font-size:12.5px; padding:0 18px 16px; }
+  @media (max-width:820px) { .own, .feed { grid-column:1/-1; } }
+</style>
+</head>
+<body>
+<header><h1 id="title">Waiting for a story</h1><span class="meta" id="meta"></span><span class="live"><b>●</b> <span id="clock"></span></span></header>
+<main>
+  <section class="banner" id="banner" hidden></section>
+  <section class="stages"><h2>Where the story is</h2><ol id="stages"></ol></section>
+  <section class="tiles" id="tiles"></section>
+  <section class="own"><h2>Who did it, and who answers for it</h2><table><thead><tr><th>Step</th><th>Done by</th><th>Accountable person</th><th>Time</th></tr></thead><tbody id="owners"></tbody></table></section>
+  <section class="feed"><h2>Audit log, newest first</h2><ul id="feed"></ul></section>
+</main>
+<footer id="foot"></footer>
+<script>
+  // Everything shown comes from observability/dashboard-data.js, written by the harness after each step and tool call.
+  // Text is only ever set as text, so nothing in a story can run here.
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const time = (at, sec) => at ? new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...(sec ? { second: '2-digit', hour12: false } : {}) }) : '';
+  const k = (n) => n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n || 0));
+  const MARK = { done: '✓ done', working: '▶ working', failed: '✗ stopped', pending: '○ to do', skipped: '– skipped', wait: '⏸ needs a person' };
+  let last = '';
+
+  function draw(d) {
+    const r = d.run;
+    $('title').textContent = r ? `${r.key} ${r.summary}` : 'Waiting for a story';
+    $('meta').textContent = r ? [`Size ${r.tier}`, r.jira && `Jira: ${r.jira}`, r.pr && `Pull request #${r.pr.number}`, r.release && `Released ${r.release}`].filter(Boolean).join('  ·  ') : '';
+    const b = $('banner'); b.replaceChildren(); b.className = 'banner'; b.hidden = true;
+    const blockedNow = d.lastBlocked && (!r || new Date(d.lastBlocked.at) > new Date(r.createdAt));
+    if (blockedNow) {
+      b.hidden = false; b.classList.add('attack');
+      b.append(`🚨 ${d.lastBlocked.key} blocked: its text carries hidden orders for the AI agent. No agent read it.`);
+      d.lastBlocked.excerpts.forEach((x) => b.append(el('small', '', `Found: "${x}"`)));
+    } else if (r && r.waiting && r.status === 'running') { b.hidden = false; b.append(`👤 ${r.waiting}`); }
+
+    const stages = r ? r.stages : [];
+    const next = stages.find((s) => !['done', 'skipped'].includes(s.state));
+    $('stages').replaceChildren(...stages.map((s) => {
+      const st = s === next && s.state === 'pending' && r.waiting ? 'wait' : s.state;
+      const li = el('li', st); li.append(el('b', '', s.title), el('i', '', MARK[st] || st), el('div', '', s.mode === 'model' ? s.agent : s.mode === 'human' ? 'a person' : 'script'));
+      return li;
+    }));
+    const c = d.counts;
+    const tiles = [
+      [c.storiesBlocked + c.chatFlagged, 'prompt attacks caught'], [c.allowed + c.refused, 'agent actions checked'], [c.refused, 'actions refused'],
+      [c.approvals + c.answers, 'decisions by people'], [d.chain.records, d.chain.ok ? 'audit records, chain intact ✓' : '✗ audit chain BROKEN'],
+      ...(r ? [[`~${k(r.tokens.used)}`, 'tokens, estimated']] : []),
+    ];
+    $('tiles').replaceChildren(...tiles.map(([n, t]) => { const e = el('div', 'tile'); e.append(el('strong', '', n), el('span', '', t)); return e; }));
+    $('owners').replaceChildren(...(r ? r.owners : []).map((o) => {
+      const tr = el('tr', o.doer); tr.append(el('td', '', o.step), el('td', '', o.doer === 'script' ? 'script' : o.by), el('td', '', o.owner), el('td', 't', o.state === 'working' ? 'now' : time(o.at)));
+      if (o.detail) tr.firstChild.append(el('div', 'meta', `Answer: ${o.detail}`));
+      return tr;
+    }));
+    $('feed').replaceChildren(...d.feed.slice(0, 16).map((f) => {
+      const li = el('li'); li.append(el('time', '', time(f.at, true)), el('span', `tag ${f.kind}`, f.kind === 'attack' ? 'guardrail' : f.kind), el('span', '', f.text)); return li;
+    }));
+    $('foot').textContent = r ? `Run ${r.id} · trace ${r.trace} · branch ${r.branch}` : '';
+  }
+
+  function load() {
+    const s = document.createElement('script');
+    s.src = `../../observability/dashboard-data.js?t=${Date.now()}`;
+    s.onload = () => { s.remove(); const d = window.QZ_DATA; if (d) { const j = JSON.stringify(d); if (j !== last) { last = j; draw(d); } } setTimeout(load, 1500); };
+    s.onerror = () => { s.remove(); setTimeout(load, 1500); };
+    document.head.append(s);
+  }
+  setInterval(() => { $('clock').textContent = `live ${new Date().toLocaleTimeString('en-US')}`; }, 1000);
+  load();
+</script>
+</body>
+</html>

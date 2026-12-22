@@ -24,8 +24,8 @@ You need Windows with **Kiro**, **Node.js 20 or newer** and **Git** installed. M
 1. Unzip `qz-aidlc-demo.zip` into a new folder, for example `C:\Demos\qz-aidlc-demo`. The folder must contain `README.md` and a folder called `harness`.
 2. Open Kiro. **File → Open Folder** → pick that folder. If Kiro asks "Do you trust the authors?", click **Yes, I trust the authors**.
 3. In Kiro's left panel, right-click **`.env.github.example`** → **Copy**, then right-click in the empty space → **Paste**, then rename the copy to **`.env.github`** (right-click → Rename). Open it and fill in the two values:
-   - `QZ_GITHUB_TOKEN=` the fine-grained GitHub token (made at github.com → profile picture → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token; Resource owner `prashobh-ai`; Repository access **All repositories**; Permissions **Administration**, **Contents** and **Pull requests**, each **Read and write**).
-   - `QZ_GITHUB_REPO=prashobh-ai/qz-aidlc-demo`
+   - `QZ_GITHUB_TOKEN=` the fine-grained GitHub token (made at github.com → profile picture → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token; Resource owner `prashobhpaul-ai`; Repository access **All repositories**; Permissions **Administration**, **Contents** and **Pull requests**, each **Read and write**).
+   - `QZ_GITHUB_REPO=prashobhpaul-ai/qz-aidlc-demo`
    Press **Ctrl + S**.
 4. Do the same for **`.env.jira.example` → `.env.jira`** and fill in `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` (made at id.atlassian.com → Security → API tokens) and `JIRA_PROJECT=AID`. Press **Ctrl + S**. (Without this file the demo uses a built-in Jira board and still works; the Jira browser tab then shows nothing.)
 5. Click **+** at the top of the chat panel (right side) for a new session. Paste:
@@ -54,7 +54,7 @@ Do all six, in order, every time, even if you think the laptop is already set.
 3. Click **+** at the top of the chat panel to start a **new session**.
 4. At the bottom of the chat box, click the agent dropdown (it says **Default**) and choose **qz-conductor**.
 5. Turn the **Autopilot** switch **on** (bottom right of the chat box).
-6. Open Edge with two tabs: **Tab 1** your Jira AID board (AID-5 and AID-6 in To Do), **Tab 2** `https://github.com/prashobh-ai/qz-aidlc-demo/pulls`. Put Kiro on the left half of the screen (**Win + Left**) and Edge on the right (**Win + Right**). Start recording with **Win + Shift + R** if this is a recording.
+6. Open Edge with two tabs: **Tab 1** your Jira AID board (AID-5 and AID-6 in To Do), **Tab 2** `https://github.com/prashobhpaul-ai/qz-aidlc-demo/pulls`. Put Kiro on the left half of the screen (**Win + Left**) and Edge on the right (**Win + Right**). Start recording with **Win + Shift + R** if this is a recording.
 
 ---
 

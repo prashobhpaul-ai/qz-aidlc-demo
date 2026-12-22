@@ -38,7 +38,12 @@ function append(kind, data = {}) {
 
 function verify() {
   if (!fs.existsSync(FILE)) return { ok: true, records: 0, detail: 'no records yet' };
-  const lines = fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean);
+  return verifyText(fs.readFileSync(FILE, 'utf8'));
+}
+
+// The same check on any copy of the log (the red-team tamper test alters a copy in memory, never the file).
+function verifyText(text) {
+  const lines = text.split('\n').filter(Boolean);
   let prev = GENESIS;
   for (let i = 0; i < lines.length; i++) {
     let rec;
@@ -51,6 +56,13 @@ function verify() {
   return { ok: true, records: lines.length, detail: `${lines.length} records, every one chained to the one before` };
 }
 
+// A small valid chain in memory, for testing the check itself.
+function sample(n) {
+  const out = []; let prev = GENESIS;
+  for (let i = 1; i <= n; i++) { const body = { seq: i, at: c.now(), kind: 'sample', prev }; body.hash = c.sha256(JSON.stringify(body)); prev = body.hash; out.push(JSON.stringify(body)); }
+  return out;
+}
+
 function count(filter) { return c.readJsonl(FILE).filter(filter).length; }
 
-module.exports = { FILE, append, verify, count };
+module.exports = { FILE, append, verify, verifyText, sample, count };

@@ -11,6 +11,7 @@ const RISK = {
   security: ['auth', 'login', 'password', 'token', 'permission', 'role', 'encrypt', 'security', 'pii', 'personal data', 'gdpr', 'hipaa', 'gxp'],
   data: ['database', 'schema', 'migration', 'persist', 'store data', 'table', 'retention'],
   performance: ['performance', 'latency', 'throughput', 'load', 'scale'],
+  safety: ['are you in a safe place', 'call 911', 'emergency', 'injury'],
   integration: ['integration', 'third-party', 'external api', 'webhook', 'sso'],
 };
 

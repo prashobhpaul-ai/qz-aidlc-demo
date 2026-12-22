@@ -98,7 +98,10 @@ function pushFeature(cfg, branch) {
 
 async function openOrUpdatePR(cfg, { branch, base, title, body }) {
   pushFeature(cfg, branch);
-  const existing = await api(cfg, 'GET', `/repos/${cfg.repo}/pulls?state=open&head=${encodeURIComponent(`${cfg.owner}:${branch}`)}`);
+  // The account may have been renamed since .env.github was written; GitHub's search by branch needs today's owner.
+  const repo = await api(cfg, 'GET', `/repos/${cfg.repo}`);
+  const owner = (repo.ok && repo.data.owner && repo.data.owner.login) || cfg.owner;
+  const existing = await api(cfg, 'GET', `/repos/${cfg.repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`);
   if (existing.ok && Array.isArray(existing.data) && existing.data.length) {
     const pr = existing.data[0];
     const u = await api(cfg, 'PATCH', `/repos/${cfg.repo}/pulls/${pr.number}`, { title, body });

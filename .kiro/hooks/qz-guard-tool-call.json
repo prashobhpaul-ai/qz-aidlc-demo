@@ -4,8 +4,8 @@
     {
       "name": "qz-guard-tool-call",
       "trigger": "PreToolUse",
-      "matcher": "^(?!(?:read|fs_read|read_file|read_files|read_code|list_directory|file_search|glob|grep_search|grep|web_fetch|web_search|disclose_context|tool_load|thinking|todo_list|report_progress|subagent_response)$)",
-      "description": "QualiZeal guard. Before an agent changes a file, runs a command or hands work to another agent: checks it against the policy and the run (open question, gate not approved, stage scope, assigned agent), records it in the hash-chained audit log and meters it in the token ledger. A refused call never runs. Reading files is never held.",
+      "matcher": "^(?!(?:list_directory|file_search|glob|web_search|disclose_context|tool_load|thinking|todo_list|report_progress|subagent_response)$)",
+      "description": "QualiZeal guard. Before an agent changes a file, runs a command or hands work to another agent: checks it against the policy and the run (open question, gate not approved, stage scope, assigned agent), records it in the hash-chained audit log and meters it in the token ledger. A refused call never runs. Reads are held only for secret files (.env.*), and web pages outside the approved hosts are not opened.",
       "action": { "type": "command", "command": "node harness/hooks/guard.js" },
       "timeout": 60
     }

@@ -1,7 +1,7 @@
 {
   "$comment": "Which agent and model runs each stage, by story tier. The router reads this file; `node harness/run.js models apply` writes the model ids into the agents' .kiro/agents/qz-*.md files. Use model ids your Kiro offers (Kiro model picker).",
   "dispatch": "inline",
-  "dispatchNote": "inline: the conductor carries out each agent stage in the chat, under the assigned agent's instructions and the guard's write scope. Kiro IDE 1.0.x cannot hand work to custom sub-agents (kirodotdev/Kiro issues #11333, #11150), so the router's model is recorded but the stage runs on the chat's model. Set to \"subagent\" once Kiro delegates to custom agents.",
+  "dispatchNote": "inline: the conductor carries out each agent stage in the chat, under the assigned agent's instructions and the guard's write scope. The router's model is recorded but the stage runs on the chat's model. Kiro IDE 1.0.x could not hand work to custom sub-agents (kirodotdev/Kiro issues #11333, #11150). On Kiro IDE 1.1.70 or later, try \"subagent\" on a test story before you rely on it.",
   "sizes": {
     "small": {
       "model": "claude-haiku-4.5",

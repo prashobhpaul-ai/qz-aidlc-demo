@@ -256,7 +256,7 @@ function printHandout(run, active, again) {
   if (t.packedContext) say(`Context packed into the brief: ~${c.fmtInt(t.packedContext)} tokens (the whole repository would be ~${c.fmtInt(t.fullContext)}).`);
   say('');
   if (inline) {
-    say(`${report.agentIcon(active.agent)}DO THIS STAGE NOW AS ${active.agent}. (Kiro IDE cannot hand work to custom sub-agents yet, so the stage is done in this chat, under ${active.agent}'s rules; the guard holds the write scope.)`);
+    say(`${report.agentIcon(active.agent)}DO THIS STAGE NOW AS ${active.agent}. (Done in this chat, where you can watch it, under ${active.agent}'s rules; the guard holds the write scope.)`);
     say(`  1. Read .kiro/agents/${active.agent}.md (its rules apply to you for this stage) and your brief at ${active.brief}.`);
     say('  2. Do exactly what the brief says. Write only the files it lists; the guard refuses anything else.');
     say('  3. If the brief says to ask the person, write the questions file, run node harness/run.js ask <file>, show the question exactly as printed and stop.');

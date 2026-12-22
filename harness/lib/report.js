@@ -132,7 +132,7 @@ function tokensText(run) {
   return [
     `Token report · ${run.key} · tier ${run.tier}`,
     `Estimated from what the harness measured (characters / ${t.charsPerToken} per token). Kiro bills in credits: record them with node harness/run.js credits <stage> <n>.`,
-    ...((c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ['Dispatch: inline. Kiro IDE 1.0.x cannot hand work to custom sub-agents, so each agent stage ran in the conductor\'s chat, on the chat\'s model. The Model column is the router\'s choice; the cost index prices that route.'] : []),
+    ...((c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ['Dispatch: inline. Each agent stage ran in the conductor\'s chat, on the chat\'s model. The Model column is the router\'s choice; the cost index prices that route.'] : []),
     '',
     c.table(rows, ['Phase', 'Stage', 'Mode', 'Agent', 'Model', 'In', 'Out', 'Cost idx', 'Credits', 'Note']),
     '',

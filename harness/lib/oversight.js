@@ -78,7 +78,7 @@ function counts(records, runId) {
   return {
     storiesBlocked: n('prompt.attack.blocked'), chatFlagged: n('prompt.flagged'), samples: n('prompt.sample.kept'),
     allowed: n('tool.allowed'), refused: n('tool.refused'), explained: rs.filter((r) => r.kind === 'guard.explained' && !r.allow).length,
-    approvals: n('gate.approved'), answers: n('question.answered'), gateRefused: n('gate.refused'), records: records.length,
+    approvals: n('gate.approved'), merges: n('scm.merged'), answers: n('question.answered'), gateRefused: n('gate.refused'), records: records.length,
   };
 }
 

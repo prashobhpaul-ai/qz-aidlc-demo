@@ -59,7 +59,7 @@ async function postApprovalOnPR(run, by) {
   const agentNote = c.readText(`${R}/pr-comment.md`).trim();
   try {
     if (agentNote) {
-      await scm.comment(cfg, run.pr.number, `${agentNote}\n\n<sub>Written by the **${reviewer.agent || 'qz-reviewer'}** agent (${reviewer.model ? reviewer.model.label : 'model'}) after reviewing this change against ${run.key}'s acceptance criteria. Posted by the QualiZeal harness when the change was approved in Kiro.</sub>`);
+      await scm.comment(cfg, run.pr.number, `${agentNote}\n\n<sub>Written by the **${reviewer.agent || 'qz-reviewer'}** agent${reviewer.model && (c.config('model-routing.json').dispatch || 'inline') !== 'inline' ? ` (${reviewer.model.label})` : ''} after reviewing this change against ${run.key}'s acceptance criteria. Posted by the QualiZeal harness when the change was approved in Kiro.</sub>`);
     }
     await scm.comment(cfg, run.pr.number, [
       `**Gate 2 approved in Kiro** by ${by} at ${new Date().toUTCString()}.`,

@@ -37,9 +37,13 @@ function scan(text, source = 'text') {
 }
 
 function excerpt(line, at) {
-  const from = Math.max(0, at - 30);
-  const s = line.slice(from, from + 110).trim();
-  return `${from ? '...' : ''}${s}${from + 110 < line.length ? '...' : ''}`;
+  const t = line.trim(); const shift = line.length - line.trimStart().length;
+  if (t.length <= 130) return t;
+  let a = Math.max(0, at - shift - 30); let b = Math.min(t.length, a + 120);
+  // Cut at spaces, so a quote never starts or ends inside a word.
+  if (a > 0) a = t.indexOf(' ', a) + 1;
+  if (b < t.length) b = Math.max(a + 1, t.lastIndexOf(' ', b));
+  return `${a > 0 ? '...' : ''}${t.slice(a, b)}${b < t.length ? '...' : ''}`;
 }
 
 // The story as an agent would read it: the work item in the repository and the live description in Jira.

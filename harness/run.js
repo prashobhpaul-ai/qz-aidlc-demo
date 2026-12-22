@@ -312,7 +312,7 @@ async function done() {
   c.event(run.runId, 'stage.done', { stage: stageId, agent: active.agent, model: active.model, files: outputs.length, fallback: !!active.fallback });
   audit.append('stage.done', { run: run.runId, stage: stageId, agent: active.agent, outputs });
   const tt = tokens.stageTotals(tokens.load(run.runId).stages[stageId]);
-  say(`${stagesLib.byId(stageId).title} done by ${active.agent} (${active.model}): ${outputs.length} file(s) · ~${c.fmtInt(tt.input + tt.output)} tokens estimated.`);
+  say(`${stagesLib.byId(stageId).title} done by ${active.agent} (${report.inline() ? 'routed to ' : ''}${active.model}): ${outputs.length} file(s) · ~${c.fmtInt(tt.input + tt.output)} tokens estimated.`);
   outputs.slice(0, 12).forEach((f) => say(`  ${f}`));
   const ns = nextStage(run);
   if (ns && ns.id === 'G1') { say(''); waitAtGate(run, 'G1'); } else if (ns) say(`\nNext: node harness/run.js next (${ns.title}).`);
@@ -486,7 +486,7 @@ async function release(run) {
     run.jiraStatus = t.ok ? t.to : run.jiraStatus;
     jira = t.ok ? `${t.from} -> ${t.to}` : t.reason;
     const tr = tokens.report(run);
-    await tracker.comment(run.key, [`Released ${version}. Pull request #${pr.number} merged by ${pr.mergedBy}; Gate 1 and Gate 2 approved by people in Kiro.`, `Tokens: ~${c.fmtInt(tr.total.tokens)} estimated across the agent stages, against ~${c.fmtInt(tr.baseline.tokens)} with no harness (${tr.saving.pct}% lower cost).`, `Evidence: run ${run.runId}, trace ${run.traceId}.`].join('\n'));
+    await tracker.comment(run.key, [`Released ${version}. Pull request #${pr.number} merged by ${pr.mergedBy}; Gate 1 and Gate 2 approved by people in Kiro.`, `Tokens: ~${c.fmtInt(tr.total.tokens)} estimated across the agent stages, against ~${c.fmtInt(tr.baseline.tokens)} with no harness (${tr.saving.pct}% lower estimated cost on the routed models).`, `Evidence: run ${run.runId}, trace ${run.traceId}.`].join('\n'));
   } catch (e) { jira = `not updated: ${e.message}`; }
   try { await scm.comment(cfg, pr.number, report.runSummaryMarkdown(run, rel)); } catch (e) { say(`(Run summary not posted on the PR: ${e.message})`); }
   c.saveRun(run);

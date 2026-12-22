@@ -10,6 +10,8 @@ const clarify = require('./clarify');
 const stagesLib = require('./stages');
 
 const short = (m) => (m && m.label ? m.label.replace(/^Claude /, '') : '-');
+// While Kiro runs every stage in the open chat, the router's model is a plan, not what ran: never present it as the doer.
+const inline = () => (c.config('model-routing.json').dispatch || 'inline') === 'inline';
 const money = (x) => `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)}`;
 
 function planText(run) {
@@ -137,7 +139,7 @@ function tokensText(run) {
     `Total: ~${c.fmtInt(t.total.tokens)} tokens (in ${c.fmtInt(t.total.input)}, out ${c.fmtInt(t.total.output)}), cost index ${money(t.total.cost)}${t.total.credits ? `, ${t.total.credits} Kiro credits recorded` : ''}.`,
     ...(t.total.projectedStages ? [`Includes ~${c.fmtInt(t.total.projected)} projected for ${t.total.projectedStages} stage(s) done by a prepared fallback: what the agent would have read and written, not tokens a model spent.`] : []),
     `Baseline (no harness: every stage on ${t.baseline.model}, whole repository as context, skipped AWS stages run): ~${c.fmtInt(t.baseline.tokens)} tokens, cost index ${money(t.baseline.cost)}.`,
-    `Saving: ~${c.fmtInt(t.saving.tokens)} tokens, ${t.saving.pct}% of the cost.`,
+    `Saving: ~${c.fmtInt(t.saving.tokens)} tokens, ${t.saving.pct}% of the estimated cost on the routed models.`,
     '',
     'Where the saving came from:',
     c.table([
@@ -154,15 +156,15 @@ function tokensMarkdown(run) {
   const t = tokens.report(run);
   const rows = t.rows.filter((r) => r.mode !== 'person');
   return [
-    '| Phase | Stage | Done by | Model | Tokens in | Tokens out |', '|---|---|---|---|---:|---:|',
+    `| Phase | Stage | Done by | ${inline() ? 'Routed model' : 'Model'} | Tokens in | Tokens out |`, '|---|---|---|---|---:|---:|',
     ...rows.map((r) => `| ${r.phase} | ${r.id} | ${r.mode === 'script' ? 'script' : r.mode === 'fallback' ? `${r.agent} (prepared, projected)` : r.agent} | ${r.model} | ${r.mode === 'script' ? '0' : c.fmtInt(r.input)} | ${r.mode === 'script' ? '0' : c.fmtInt(r.output)} |`),
     '',
     ...Object.entries(t.phases).map(([p, v]) => `- ${p}: ~${c.fmtInt(v.input + v.output)} tokens`),
-    `- **Total: ~${c.fmtInt(t.total.tokens)} tokens** against a baseline of ~${c.fmtInt(t.baseline.tokens)} with no harness (every stage on ${t.baseline.model}, whole repository as context). **${t.saving.pct}% lower cost.**`,
+    `- **Total: ~${c.fmtInt(t.total.tokens)} tokens** against a baseline of ~${c.fmtInt(t.baseline.tokens)} with no harness (every stage on ${t.baseline.model}, whole repository as context). **${t.saving.pct}% lower estimated cost on the routed models.**`,
     ...(t.total.projectedStages ? [`- Includes ~${c.fmtInt(t.total.projected)} projected for ${t.total.projectedStages} stage(s) done by a prepared fallback (what the agent would have read and written, not model spend).`] : []),
     `- Levers: ${run.plan.stages.filter((s) => s.mode === 'command').length} stages run as scripts (0 tokens), models sized per stage, context packed per stage, ${t.skippedAws} AWS stages skipped or folded for a tier ${run.tier} change.`,
     '',
-    `<sub>Token counts are estimates from measured text (characters / ${t.charsPerToken}); Kiro bills in credits${t.total.credits ? ` (${t.total.credits} recorded)` : ''}.${(c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ' Agent stages ran inline in the Kiro chat (Kiro IDE cannot dispatch custom sub-agents yet); the Model column is the router\'s choice.' : ''}</sub>`,
+    `<sub>Token counts are estimates from measured text (characters / ${t.charsPerToken}); Kiro bills in credits${t.total.credits ? ` (${t.total.credits} recorded)` : ''}.${(c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ' Agent stages ran inline in the Kiro chat (Kiro IDE cannot dispatch custom sub-agents yet); the model shown is the router\'s choice, not what ran.' : ''}</sub>`,
   ].join('\n');
 }
 
@@ -204,4 +206,4 @@ function runSummaryMarkdown(run, rel) {
   ].join('\n');
 }
 
-module.exports = { icon: eventIcon, card, BANNER, stageIcon, agentIcon, planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };
+module.exports = { inline, icon: eventIcon, card, BANNER, stageIcon, agentIcon, planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };

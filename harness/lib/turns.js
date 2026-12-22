@@ -29,7 +29,7 @@ function unwrap(raw) {
 }
 
 // Words a person can type, or press, in any chat, with the harness command each one runs.
-const WORDS = /^\s*(start\s+[\w-]+|jira new|jira check|status|roles|flows|plugins|owners|guardrails|redteam|dashboard|timeline|tokens|answers|app|plan(?:\s+[\w-]+)?|preflight)[\s.!]*$/i;
+const WORDS = /^\s*(start\s+[\w-]+|jira new|jira check|status|roles|flows|plugins|owners|guardrails|redteam|dashboard|kpis|timeline|tokens|answers|app|plan(?:\s+[\w-]+)?|preflight)[\s.!]*$/i;
 const GO = 'Keep going without asking: run node harness/run.js next, show its output as printed, do each agent stage it hands out, run node harness/run.js done <stage>, then next again. Stop only when the harness needs a person (a question, a gate, the merge on GitHub), or prints STOP or a refusal. Then show that output exactly as printed and wait.';
 
 const SEEN = path.join(c.OBS, 'sessions.json');

@@ -91,7 +91,7 @@ function contextCheck(d, run) {
   if (!run) return null;
   const clarify = require('./clarify');
   const q = clarify.open(run.runId);
-  const harnessRead = d.kind === 'shell' && /^\s*node\s+harness[\\/]run\.js\s+(status|question|answers|tokens|timeline|tour|plan|owners|guardrails|redteam|dashboard|roles|flows|plugins|guard|audit)\b[^;&|`$\n]*$/.test(d.command);
+  const harnessRead = d.kind === 'shell' && /^\s*node\s+harness[\\/]run\.js\s+(status|question|answers|tokens|timeline|tour|plan|owners|guardrails|redteam|dashboard|kpis|roles|flows|plugins|guard|audit)\b[^;&|`$\n]*$/.test(d.command);
   if (q && (d.kind === 'write' || d.kind === 'delegate' || (d.kind === 'shell' && !harnessRead))) {
     return { rule: 'QZ-WAIT-FOR-ANSWER', tier: 3, message: `Question ${q.n} to the person is still open. Show it to them exactly as written and wait for their answer; nothing changes until they reply. (node harness/run.js question prints it.)` };
   }

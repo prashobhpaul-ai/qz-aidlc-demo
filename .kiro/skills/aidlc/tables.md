@@ -4,9 +4,9 @@ Generated tables, kept beside the skill as human-readable data: the engine route
 
 ## Scope-to-Stage Mapping
 
-The engine resolves scope-level stage routing internally (it reads the compiled scope grid the table below summarises). The summary table is kept here as human-readable data — not dispatch logic — and is regenerated, never hand-edited. (One carve-out: `scope save` adds a plan the human chose to keep to the runtime scope registry (the durable `aidlc/scopes/<name>.md` record, projected into `.kiro/scopes/aidlc-<name>.md` and a `scope-grid.json` entry) - that is the sanctioned write path for saved scopes, not a hand-edit; this summary table itself stays generated.) Source of truth: one file per scope under `.kiro/scopes/aidlc-<name>.md` plus each stage's `scopes:` frontmatter, transposed at `bun .kiro/tools/aidlc.ts engine graph compile`; regenerate this table with `bun .kiro/tools/aidlc.ts engine gen scope-table`.
+The engine resolves scope-level stage routing internally (it reads the compiled scope grid the table below summarises). The summary table is kept here as human-readable data — not dispatch logic — and is regenerated, never hand-edited. (One carve-out: `scope save` adds a plan the human chose to keep to the runtime scope registry (the durable `aidlc/scopes/<name>.md` record, projected into `.kiro/scopes/aidlc-<name>.md` and a `scope-grid.json` entry) - that is the sanctioned write path for saved scopes, not a hand-edit; this summary table itself stays generated.) Source of truth: one file per scope under `.kiro/scopes/aidlc-<name>.md` plus each stage's `scopes:` frontmatter, transposed at `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine graph compile`; regenerate this table with `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine gen scope-table`.
 
-<!-- BEGIN: compiled scope grid via `bun .kiro/tools/aidlc.ts engine gen scope-table` - do NOT hand-edit -->
+<!-- BEGIN: compiled scope grid via `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine gen scope-table` - do NOT hand-edit -->
 
 | Scope          | Depth         | TestStrategy | EXECUTE / Total |
 |----------------|---------------|--------------|-----------------|
@@ -15,7 +15,7 @@ The engine resolves scope-level stage routing internally (it reads the compiled 
 | enterprise     | Comprehensive | (default)    | 33 / 33         |
 | express        | Minimal       | (default)    | 10 / 33         |
 | feature        | Standard      | (default)    | 33 / 33         |
-| infra          | Standard      | (default)    | 13 / 33         |
+| infra          | Standard      | (default)    | 15 / 33         |
 | mvp            | Standard      | (default)    | 23 / 33         |
 | poc            | Minimal       | (default)    | 8 / 33          |
 | refactor       | Minimal       | (default)    | 10 / 33         |
@@ -30,7 +30,7 @@ The engine resolves scope-level stage routing internally (it reads the compiled 
 
 The engine reads the compiled `data/stage-graph.json` directly for all routing; this table is the human-readable mirror of that graph (each compiled stage, its phase, execution mode, lead/support agents, and run mode) — data, not dispatch logic.
 
-<!-- BEGIN: compiled stage graph via `bun .kiro/tools/aidlc.ts engine gen stage-table` - do NOT hand-edit -->
+<!-- BEGIN: compiled stage graph via `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine gen stage-table` - do NOT hand-edit -->
 
 | Slug | # | Stage | Phase | Execution | Lead Agent | Support Agents | Mode |
 |------|---|-------|-------|-----------|------------|----------------|------|

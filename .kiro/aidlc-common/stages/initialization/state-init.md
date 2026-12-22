@@ -49,15 +49,15 @@ from the compiled stage graph and scope grid:
   single-line preview to the state `Project` field
 - Project type (greenfield/brownfield from workspace-detection)
 - Workspace state (languages, frameworks, build system from workspace-detection)
-- Start date: the time `bun .kiro/tools/aidlc.ts engine now` prints
+- Start date: the time `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine now` prints
 - Scope configuration (stages to execute/skip per scope routing)
 - Full stage progress checkboxes (all stages, with INITIALIZATION stages marked [x] for workspace-scaffold, workspace-detection)
 - Mark state-init as `[-]` in progress
 - Total Stages: count EXECUTE stages only (not SKIP). Authoritative counts come
   from the compiled scope grid (`.kiro/tools/data/scope-grid.json`),
   transposed from each stage's `scopes:` frontmatter. Run
-  `bun .kiro/tools/aidlc.ts engine gen scope-table` for the live scope
-  counts and `bun .kiro/tools/aidlc.ts engine gen stage-table` for the
+  `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine gen scope-table` for the live scope
+  counts and `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine gen stage-table` for the
   live compiled stage list.
 - Completed: set to number of completed INITIALIZATION stages (typically 3)
 - In Progress: set to first post-initialization stage name
@@ -65,12 +65,15 @@ from the compiled stage graph and scope grid:
 
 ### Step 3: Determine Routing
 
-Based on project type:
-- **Brownfield** → First post-initialization stage: reverse-engineering (Inception)
-- **Greenfield** → First post-initialization stage: requirements-analysis (Inception), skip reverse-engineering
+The first post-initialization stage is the first stage after Initialization,
+in stage order, that the work's plan runs (the scope's row in the compiled
+scope grid, or the plan composed for the work), with reverse-engineering
+skipped on a greenfield project; when the plan runs none, it is
+intent-capture. On a shipped scope's own row that is intent-capture where the
+scope runs Ideation, and a stage in Inception otherwise.
 
 Update aidlc-state.md with the routing decision:
-- Set `Stages to Execute` and `Stages to Skip` based on scope + project type
+- Set `Stages to Execute` and `Stages to Skip` from the work's plan + project type
 - Mark reverse-engineering as SKIP for greenfield projects
 
 ### Step 4: Finalize State
@@ -81,7 +84,7 @@ Update aidlc-state.md with the routing decision:
 - Do NOT continue to the Ideation phase
 
 **If invoked from workflow start:**
-- Set Lifecycle Phase to the first post-initialization phase (IDEATION or INCEPTION depending on scope)
+- Set Lifecycle Phase to the phase of the first post-initialization stage
 - Set Current Stage to the first post-initialization stage
 
 ### Step 5: Update State and Audit
@@ -108,6 +111,6 @@ A future state-shape check should be a dedicated manifest imported here.
 
 When `directive.protocol_modules` lists `learnings`, follow
 `stage-protocol-learnings.md`: keep the diary at `directive.memory_path` while
-working and run the ritual before the approval gate, applying its bootstrap,
-`single: true`, per-unit, and gate-revision exemptions. When the module is absent,
-skip both the diary and the ritual.
+working, and take the learnings step before the approval gate; that module says
+when it asks the person anything. When the module is absent, skip both the diary
+and the step.

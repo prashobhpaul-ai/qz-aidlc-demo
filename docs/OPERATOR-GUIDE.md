@@ -21,14 +21,15 @@ You need **Kiro**, **Node.js 20 or newer** and **Git**. Microsoft Edge runs the 
 
 1. To repeat a take: **99 Reset the demo**, wait for `Done.`
 2. **00 Prep the demo**, wait for `Ready.` If it says to restart Kiro, restart it.
-3. Open the Jira board and the repository's pull requests page in the browser.
-4. Close every `.env` tab.
+3. **01 Create the stories in Jira** and wait for the table of keys. A run starts from a story that is already in Jira, so do this before you record.
+4. Open the Jira board and the repository's pull requests page in the browser.
+5. Close every `.env` tab.
 
 ## Part C. The take
 
 | Chapter | Button | WAIT FOR | What the audience sees |
 |---|---|---|---|
-| 1. Stories | 01 Create the stories in Jira | the table of keys | A script writes three stories into Jira. Show them on the board |
+| 1. The story | none | | Open the story in Jira and read it: who needs it, the criteria, the open question |
 | 2. One harness, three flows | 02 Flows | `Approval` table | AI-DLC, PDLC and AI-STLC: same engine, other phases and approvers |
 | | 03 Roles | `REFUSED` lines | Who may approve what, checked against the GitHub account |
 | | 04 Plugins | `custom agent` | A client's own agent and rules, added next to the engine |
@@ -43,6 +44,7 @@ You need **Kiro**, **Node.js 20 or newer** and **Git**. Microsoft Edge runs the 
 | | 07 Go | `Released v` | Tag, and Jira moves to Done |
 | 5. Quality teams | 16 Start the test story, then 07, 09, 10, merge, 07 | `Released v` | The same harness as AI-STLC: tests only, approved by the QA lead |
 | 6. Oversight | 14 Live dashboard, 11 Owners, 12 Guardrails, 13 Red team, 15 Timeline, 18 Tokens | | Who did what, who answers for it, what was refused, what it cost |
+| 7. Results | 20 KPIs | the KPI table | Client results, this story's own numbers, and published market figures with their source |
 
 `start AID-6` still shows a vague story being refused at intake. The prepared fallbacks in `demo/fallback.js` are for AID-5 only.
 
@@ -57,6 +59,10 @@ You need **Kiro**, **Node.js 20 or newer** and **Git**. Microsoft Edge runs the 
 | A question is still open | 08 Answer A |
 | Waiting for a person to merge | merge on GitHub, then 07 Go |
 | `... This approval needs the ...` | the GitHub account does not hold that role: see `governance/roles.json` |
+
+## Part E. Client results on the KPI page
+
+The page shows a client block when `governance/client-results.local.json` exists. Copy `governance/client-results.example.json` to that name and fill it in. Git ignores the file, so client names and figures stay on your laptop. Put in measured results only, and only names the client allows. Change the file to change the block for another audience.
 
 ---
 

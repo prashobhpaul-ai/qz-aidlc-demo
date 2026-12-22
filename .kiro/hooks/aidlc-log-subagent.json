@@ -8,7 +8,7 @@
       "description": "Records in the audit log when a specialist agent finishes its part of a stage.",
       "action": {
         "type": "command",
-        "command": "bun .kiro/tools/aidlc.ts engine adapter kiro-ide log-subagent"
+        "command": "bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine adapter kiro-ide log-subagent"
       },
       "timeout": 1800,
       "enabled": false

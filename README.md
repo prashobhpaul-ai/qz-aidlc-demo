@@ -19,7 +19,7 @@ What a viewer sees, in order:
 
 | Folder | What it is | Who owns it |
 |---|---|---|
-| `.kiro/aidlc-common/`, `.kiro/agents/aidlc-*`, `.kiro/hooks/aidlc-*`, `aidlc/`, `AGENTS.md` | AWS AI-DLC 2.11.1 as published (MIT-0): 33 stage files, 14 personas, AWS hooks | AWS, unchanged, checked by hash |
+| `.kiro/aidlc-common/`, `.kiro/agents/aidlc-*`, `.kiro/hooks/aidlc-*`, `aidlc/`, `AGENTS.md` | AWS AI-DLC 2.12.0 as published (MIT-0): 33 stage files, 14 personas, AWS hooks | AWS, unchanged, checked by hash |
 | `harness/` | The QualiZeal stage engine (`node harness/run.js`), the hook scripts and the libraries behind them | QualiZeal |
 | `.kiro/agents/qz-*` | 8 custom agents: a conductor, six stage agents and one client agent, each pinned to a model | QualiZeal |
 | `.kiro/hooks/qz-*` | 4 Kiro hooks: guard, human turn, session start, agent log | QualiZeal |
@@ -77,7 +77,7 @@ During the take, the only thing you do outside Kiro is **merge the pull request 
 
 ## What you type in Kiro chat
 
-With qz-conductor chosen, short lines are enough: `jira new` (creates the demo stories), `start handover`, `next` (one stage), `go` (keep going until a person is needed), `status`, `flows`, `roles`, `plugins`, `dashboard`, `owners`, `guardrails`, `redteam`, `app`, `tokens`, `timeline`, `tour`. The conductor runs the harness, shows the output, and hands each stage to the agent the harness names.
+With qz-conductor chosen, short lines are enough: `jira new` (creates the demo stories), `start handover`, `next` (one stage), `go` (keep going until a person is needed), `status`, `flows`, `roles`, `plugins`, `dashboard`, `owners`, `guardrails`, `redteam`, `kpis`, `app`, `tokens`, `timeline`, `tour`. The conductor runs the harness, shows the output, and hands each stage to the agent the harness names.
 
 Only a person can type these, and the harness takes them only from your own message:
 

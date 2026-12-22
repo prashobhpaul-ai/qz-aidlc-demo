@@ -1,0 +1,15 @@
+{
+  "$comment": "Published market figures shown next to a story's own numbers by `node harness/run.js kpis`. The levels (elite, good, fair) are the source's own names. Each figure keeps its source. Update when a new report comes out.",
+  "sources": {
+    "linearb": { "name": "LinearB 2026 Engineering Benchmarks", "basis": "8.1 million pull requests, 4,813 teams", "url": "https://linearb.io/library/engineering-benchmarks-and-research" },
+    "dora": { "name": "DORA 2025, State of AI-assisted Software Development", "basis": "nearly 5,000 people", "url": "https://services.google.com/fh/files/misc/2025_state_of_ai_assisted_software_development.pdf" }
+  },
+  "leadTimeHours": { "elite": 25, "good": [25, 72], "fair": [73, 161], "source": "linearb", "measures": "first commit to production" },
+  "changeSizeLines": { "elite": 100, "good": [100, 155], "fair": [156, 228], "source": "linearb" },
+  "reworkPct": { "elite": 3, "good": [3, 5], "fair": [6, 8], "source": "linearb" },
+  "changeFailurePct": { "elite": 1, "good": [1, 4], "fair": [5, 17], "source": "linearb" },
+  "aiContext": [
+    { "text": "AI-made pull requests merged within 30 days: 32.7%, against 84.4% for hand-made ones. Speed alone does not get work accepted; gates, tests and evidence do.", "source": "linearb" },
+    { "text": "90% of the people surveyed use AI at work. DORA finds it raises delivery speed and also instability.", "source": "dora" }
+  ]
+}

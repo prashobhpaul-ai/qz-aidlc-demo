@@ -30,6 +30,7 @@ const report = require('./lib/report');
 const guard = require('./lib/guard');
 const screen = require('./lib/screen');
 const oversight = require('./lib/oversight');
+const kpi = require('./lib/kpi');
 const flows = require('./lib/flows');
 const roles = require('./lib/roles');
 const extensions = require('./lib/extensions');
@@ -616,6 +617,12 @@ function dashboardCmd() {
   openPage(pathToFileURL(oversight.PAGE).href);
 }
 
+function kpisCmd() {
+  kpi.publish();
+  say(kpi.text());
+  openPage(pathToFileURL(kpi.PAGE).href);
+}
+
 // Starts the app from the working folder, so people can see the product before and after a story.
 async function appCmd() {
   const port = Number(process.env.QZ_APP_PORT) || 3290;
@@ -848,7 +855,7 @@ function help() {
     'Run a story:   start <KEY> · next · done <stage> · status · plan [KEY] · timeline · tokens [--md] · credits <stage> <n>',
     'Questions:     ask <file> (agents) · question · answers',
     'Set it up:     flows · roles · plugins · jira new (creates the demo stories)',
-    'Oversight:     dashboard · owners · guardrails · redteam',
+    'Oversight:     dashboard · owners · guardrails · redteam · kpis (this story next to market figures)',
     'See the app:   app (starts it from this folder)',
     'Governance:    guard <name|"command"> · audit · integrity [write] · models [apply|set] · plugins',
     'Integrations:  jira check|seed · github doctor|status|close',
@@ -857,7 +864,7 @@ function help() {
   ].join('\n'));
 }
 
-const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, roles: rolesCmd, flows: flowsCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
+const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, roles: rolesCmd, flows: flowsCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, kpis: kpisCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
 
 (async () => {
   const fn = COMMANDS[args[0] || 'help'];

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-DLC KPIs</title>
+<style>
+  :root { --bg:#0f1420; --card:#182033; --line:#2a3550; --ink:#f3f6fc; --soft:#aeb9cf; --good:#4cc38a; --work:#6cb2ff; --warn:#f5b83d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 "Segoe UI",system-ui,sans-serif; }
+  main { max-width:1360px; margin:0 auto; padding:18px 22px 28px; display:grid; gap:16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 22px; min-width:0; }
+  h1 { font-size:26px; margin:0; font-weight:650; } h2 { font-size:20px; margin:0; font-weight:650; }
+  h3 { font-size:15px; margin:20px 0 10px; font-weight:600; color:var(--soft); }
+  p { margin:6px 0 0; } .soft { color:var(--soft); }
+  .head { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; }
+  .status { color:var(--warn); font-weight:600; font-size:15px; }
+  .shift { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
+  .shift div { border:1px solid var(--line); border-radius:8px; padding:12px 15px; font-size:18px; }
+  .shift .now { border-color:#2d6b51; }
+  .shift b { display:block; font-size:14px; font-weight:600; color:var(--soft); } .shift .now b { color:var(--good); }
+  .facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+  .facts strong { display:block; font-size:32px; line-height:1.2; font-weight:650; } .facts span { color:var(--soft); font-size:14.5px; display:block; }
+  .bars { display:grid; grid-template-columns:200px 1fr; gap:10px 16px; align-items:center; margin-top:16px; }
+  .bars .track { position:relative; height:30px; }
+  .bars i { position:absolute; top:4px; height:22px; border-radius:0 4px 4px 0; background:#3c4a6b; min-width:4px; }
+  .bars .me i { background:var(--good); }
+  .bars em { position:absolute; top:3px; font-style:normal; white-space:nowrap; font-weight:600; }
+  table { width:100%; border-collapse:collapse; margin-top:14px; }
+  th { text-align:left; color:var(--soft); font-weight:500; padding:4px 14px 8px 0; font-size:14.5px; }
+  td { padding:9px 14px 9px 0; border-top:1px solid var(--line); vertical-align:top; }
+  td:first-child { font-weight:600; } td.now { font-weight:650; font-size:18px; color:var(--good); } td.wait { font-weight:400; font-size:16px; color:var(--soft); }
+  td small { display:block; font-size:13.5px; font-weight:400; color:var(--soft); }
+  ul { margin:10px 0 0; padding-left:20px; } li { margin:6px 0; }
+  footer { font-size:13.5px; color:var(--soft); overflow-wrap:anywhere; }
+  @media (max-width:820px) { .facts { grid-template-columns:1fr 1fr; } .shift { grid-template-columns:1fr; } .bars { grid-template-columns:120px 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Before and after AI-DLC</h1>
+  <section id="client" hidden></section>
+  <section id="story"></section>
+  <section id="context"></section>
+  <footer id="foot"></footer>
+</main>
+<script>
+  // Data: observability/kpi-data.js, written by the harness. Text is only ever set as text.
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const facts = (list) => { const g = el('div', 'facts'); (list || []).forEach((f) => { const d = el('div'); d.append(el('strong', '', f.value), el('span', '', f.label)); g.append(d); }); return g; };
+
+  function client(x) {
+    const s = $('client'); s.hidden = !x; if (!x) return;
+    const h = el('div', 'head'); h.append(el('h2', '', x.client), el('span', 'status', x.status || ''));
+    const shift = el('div', 'shift');
+    [['Before', x.before, ''], ['Now, with AI-DLC', x.after, 'now']].forEach(([t, v, k]) => { const d = el('div', k); d.append(el('b', '', t), el('span', '', v)); shift.append(d); });
+    s.replaceChildren(h, shift, el('h3', '', x.factsTitle || 'What is proven so far'), facts(x.facts));
+    if (x.next) s.append(el('p', 'soft', x.next));
+    if ((x.other || []).length) s.append(el('h3', '', x.otherTitle), facts(x.other));
+    if (x.source) s.append(el('p', 'soft', x.source));
+  }
+
+  function bars(s, lead) {
+    const max = lead.fair[1] * 1.45; const g = el('div', 'bars');
+    const row = (name, from, to, label, me) => {
+      const t = el('div', `track${me ? ' me' : ''}`); const i = el('i'); i.style.left = `${from / max * 100}%`; i.style.width = `${(to - from) / max * 100}%`;
+      const e = el('em', '', label); e.style.left = `calc(${to / max * 100}% + 12px)`; t.append(i, e); g.append(el('span', '', name), t);
+    };
+    row('Fair team', lead.fair[0], lead.fair[1], `${lead.fair[0]} to ${lead.fair[1]} hours`);
+    row('Good team', lead.good[0], lead.good[1], `${lead.good[0]} to ${lead.good[1]} hours`);
+    row('Elite team', 0, lead.elite, `under ${lead.elite} hours`);
+    row('This story', 0, s.total / 3600000, `${Math.max(1, Math.round(s.total / 60000))} minutes`, true);
+    return g;
+  }
+
+  function draw(d) {
+    client(d.client);
+    const s = $('story'); const r = d.story;
+    const h = el('div', 'head'); h.append(el('h2', '', r ? `The story you just saw: ${r.key} ${r.summary}` : 'Your story, measured'));
+    s.replaceChildren(h);
+    if (r && r.finished) s.append(el('p', 'soft', 'Time to release, next to the market levels published by LinearB'), bars(r, d.lead));
+    const t = el('table'); const tr = el('tr'); ['KPI', 'With AI-DLC, this story', 'Market', 'Where your own "before" comes from'].forEach((x) => tr.append(el('th', '', x)));
+    const head = el('thead'); head.append(tr); const body = el('tbody');
+    d.rows.forEach((x) => { const y = el('tr'); const now = el('td', /needs|after|run a/.test(x.now) ? 'wait' : 'now', x.now); if (x.note) now.append(el('small', '', x.note)); y.append(el('td', '', x.kpi), now, el('td', x.market.startsWith('no ') ? 'soft' : '', x.market), el('td', 'soft', x.before)); body.append(y); });
+    t.append(head, body); s.append(t, el('p', 'soft', 'One small demo story with an approver ready to answer. It is not a team average, and the market figure counts from first commit to production.'));
+    const c = $('context'); const ul = el('ul'); d.context.forEach((x) => { const li = el('li', '', `${x.text} `); li.append(el('span', 'soft', `(${x.source})`)); ul.append(li); });
+    c.replaceChildren(el('h2', '', 'Why the gates matter'), ul);
+    $('foot').textContent = `Market sources: ${d.sources.map((x) => `${x.name}, ${x.basis}, ${x.url}`).join(' · ')}`;
+  }
+
+  let last = '';
+  function load() {
+    const s = document.createElement('script'); s.src = `../../observability/kpi-data.js?t=${Date.now()}`;
+    s.onload = () => { s.remove(); const d = window.QZ_KPIS; if (d) { const j = JSON.stringify({ ...d, at: 0 }); if (j !== last) { last = j; draw(d); } } setTimeout(load, 3000); };
+    s.onerror = () => { s.remove(); setTimeout(load, 3000); };
+    document.head.append(s);
+  }
+  load();
+</script>
+</body>
+</html>

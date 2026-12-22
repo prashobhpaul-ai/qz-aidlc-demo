@@ -2,7 +2,7 @@
 
 ## The split: AWS AI-DLC for the method, QualiZeal for control
 
-AWS AI-DLC (AI-Driven Development Life Cycle) is a method published by AWS. It has three phases: Inception, Construction and Operations. Each phase is a set of stage files that a coding agent follows, with personas and approval rituals. We use version 2.11.1 as published: the files are in `.kiro/aidlc-common/`, and a hash manifest proves they have not been edited.
+AWS AI-DLC (AI-Driven Development Life Cycle) is a method published by AWS. It has three phases: Inception, Construction and Operations. Each phase is a set of stage files that a coding agent follows, with personas and approval rituals. We use version 2.12.0 as published: the files are in `.kiro/aidlc-common/`, and a hash manifest proves they have not been edited.
 
 Out of the box, AWS AI-DLC trusts the agent to follow the method. Nothing outside the agent decides which stage runs next, which model does it, what it may touch, or whether a person really approved. That is what the QualiZeal harness adds:
 

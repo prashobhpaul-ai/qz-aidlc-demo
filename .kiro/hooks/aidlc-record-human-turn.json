@@ -7,7 +7,7 @@
       "description": "Notes that a real person typed something this turn, which is what lets approval gates tell a human response from the assistant continuing on its own, then runs an AI-DLC command you typed, such as /aidlc --status, before the assistant answers.",
       "action": {
         "type": "command",
-        "command": "bun .kiro/tools/aidlc.ts engine adapter kiro-ide person-message"
+        "command": "bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine adapter kiro-ide person-message"
       },
       "timeout": 1800,
       "enabled": false

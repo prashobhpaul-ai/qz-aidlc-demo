@@ -24,7 +24,7 @@ description: How the qz-conductor drives a Jira story through the QualiZeal harn
 ## Useful for the person
 
 - `node harness/run.js status` · `plan` · `timeline` · `tokens` · `answers` · `tour`
-- `node harness/run.js dashboard` (live page) · `owners` (who did and who answers for each step) · `guardrails` · `redteam` · `app`
+- `node harness/run.js dashboard` (live page) · `owners` (who did and who answers for each step) · `guardrails` · `redteam` · `kpis` (this story next to market figures) · `app`
 - `node harness/run.js jira new` (creates the demo stories in Jira) · `flows` (AI-DLC, PDLC, AI-STLC) · `roles` (who may approve what) · `plugins`
 - A story can be started by its key or its short name: `start handover`.
 - `go` means: keep going through the stages until a question, a gate, the merge, a STOP or a refusal. Carry on after the person's answer or approval.

@@ -288,6 +288,11 @@ async function done() {
       if (acs.length < 2) problems.push('fewer than 2 acceptance criteria in the form "- AC1: Given ..., when ..., then ..."');
       if (acs.some((a) => !a.given || !a.when || !a.then)) problems.push(`not Given/When/Then: ${acs.filter((a) => !a.then).map((a) => a.id).join(', ')}`);
       if (!/^##\s+Scope/im.test(md)) problems.push('no Scope section');
+      // Agents ask, they do not list and move on: an open question goes to the person before the plan reaches Gate 1.
+      const listed = clarify.openInText(md);
+      if (listed.length && !active.fallback && !clarify.asked(run.runId)) {
+        problems.push(`${listed.length} open question(s) are listed but the person was not asked: "${listed[0].slice(0, 120)}". Write up to 2 of them to ${R}/questions-requirements.json (question, 2-4 options, why), run node harness/run.js ask ${R}/questions-requirements.json, show the question exactly as printed and stop`);
+      }
     }
   } else if (stageId === 'design') {
     if (!c.exists(`${R}/design.md`)) problems.push(`${R}/design.md is missing`);

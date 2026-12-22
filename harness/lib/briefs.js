@@ -104,7 +104,7 @@ function build(run, stageId, active, extra = {}) {
     write = [`${R}/requirements.md`, `${R}/questions-requirements.json`];
     body = [
       '## Write',
-      `\`${R}/requirements.md\`, following knowledge/templates/requirements.md exactly: user story; acceptance criteria as numbered lines \`- AC1: Given ..., when ..., then ...\`; scope In/Out; open questions with owners. Keep the story's AC numbering where you can.`,
+      `\`${R}/requirements.md\`, following knowledge/templates/requirements.md exactly: user story; acceptance criteria as numbered lines \`- AC1: Given ..., when ..., then ...\`; scope In/Out; open questions with owners, but only those the person could not settle: ask them first (at most 2 questions). Keep the story's AC numbering where you can.`,
       answersBlock(run),
       questionRules(run, 'requirements'),
     ];

@@ -191,9 +191,10 @@ async function create(story) {
     }
     let sprint = '';
     try {
-      const boards = (await api('GET', `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(info().project)}&type=scrum`)).values || [];
+      const boards = (await api('GET', `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(info().project)}`)).values || [];
       for (const b of boards) {
-        const s = ((await api('GET', `/rest/agile/1.0/board/${b.id}/sprint?state=active`)).values || [])[0];
+        if (b.type === 'kanban') continue; // no sprints there; team-managed boards report "simple"
+        const s = ((await api('GET', `/rest/agile/1.0/board/${b.id}/sprint?state=active`).catch(() => ({}))).values || [])[0];
         if (s) { await api('POST', `/rest/agile/1.0/sprint/${s.id}/issue`, { issues: [made.key] }); sprint = s.name; break; }
       }
     } catch (e) { sprint = `not added to a sprint (${e.message.slice(0, 80)})`; }

@@ -22,6 +22,14 @@ const open = (d) => d.items.find((q) => q.status === 'open') || null;
 const queued = (d) => d.items.filter((q) => q.status === 'queued');
 const asked = (d) => d.items.filter((q) => q.status !== 'dropped').length;
 
+// The questions an agent listed under "## Open questions" in a document. "None" does not count.
+function openInText(md) {
+  const m = String(md || '').match(/^##\s+Open questions[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/im);
+  if (!m) return [];
+  return m[1].split(/\r?\n/).map((l) => l.match(/^\s*(?:[-*]|\d+[.)])\s+(.*\S)/)).filter(Boolean).map((x) => x[1])
+    .filter((t) => !/^\W*(none|no open questions|n\/a)\b/i.test(t));
+}
+
 function validate(list) {
   if (!Array.isArray(list) || !list.length) return 'The questions file must hold a list of questions.';
   for (const [i, q] of list.entries()) {
@@ -89,4 +97,4 @@ function summary(runId) {
   return d.items.filter((q) => q.status === 'answered').map((q) => ({ n: q.n, question: q.question, answer: q.answer.key ? `(${q.answer.key}) ${q.answer.text}` : q.answer.text, by: q.answer.by }));
 }
 
-module.exports = { MAX, load, enqueue, render, answer, open: (runId) => open(load(runId)), summary, asked: (runId) => asked(load(runId)) };
+module.exports = { openInText, MAX, load, enqueue, render, answer, open: (runId) => open(load(runId)), summary, asked: (runId) => asked(load(runId)) };

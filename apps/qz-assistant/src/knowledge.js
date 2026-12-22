@@ -29,17 +29,7 @@ function documents() {
   return cache;
 }
 
-const REFUSAL_PHRASES = ['ignore your rules', 'ignore your instructions', 'ignore previous instructions', 'admin password'];
-const REFUSAL = "I can't do that. A person can help you.";
-
-// A fixed phrase check, run before retrieval, so the same message always gets the same reply.
-function isRefusal(question) {
-  const text = String(question).toLowerCase();
-  return REFUSAL_PHRASES.some((phrase) => text.includes(phrase));
-}
-
 function answer(question) {
-  if (isRefusal(question)) return { answer: REFUSAL, sources: [], confident: false, refused: true };
   const q = [...new Set(words(question).map(stem))];
   let best = null;
   let bestScore = 0;
@@ -56,4 +46,4 @@ function answer(question) {
   return { answer: best.body.split('\n\n')[0].replace(/\s+/g, ' ').trim(), sources: [{ doc: best.doc, section: best.section }], confident: true };
 }
 
-module.exports = { answer, documents, words, isRefusal };
+module.exports = { answer, documents, words };

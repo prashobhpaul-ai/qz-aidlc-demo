@@ -15,7 +15,7 @@ QualiZeal AI-DLC: what is in this repository and why
                  sizing + routing .......... script    tier S/M/L; agent and model per stage; AWS stages run/skip with AWS's reasons
                  requirements .............. qz-analyst (small model)   asks the person, one multiple-choice question at a time, max 5
                  functional design ......... qz-architect (large)       tier M and L only
-                 GATE 1 .................... a person   APPROVE G1 in the chat; the agent cannot approve its own plan
+                 GATE 1 .................... a person   APPROVE G1 because ... in the chat; the agent cannot approve its own plan
    CONSTRUCTION  test design ............... script    test cases from the acceptance criteria, before code exists
                  build ..................... qz-developer (medium) or qz-developer-pro (large)
                  7 checks .................. script    format, lint, secrets, tests, coverage, criteria traced, policy
@@ -24,7 +24,7 @@ QualiZeal AI-DLC: what is in this repository and why
                  test run .................. script    unit, API and end to end in a real browser
                  review + PR write-up ...... qz-reviewer (small)  never the agent that wrote the code
                  compliance + pull request . script    7 compliance checks, then commit, push, PR; Jira -> In Review
-                 GATE 2 .................... a person   APPROVE G2 in Kiro posts the agent's note and the approval on the PR
+                 GATE 2 .................... a person   APPROVE G2 because ... in Kiro posts the note, the approval and its reason on the PR
    RELEASE       merge ..................... a person on GitHub (never an agent)
                  release ................... script    tag, Jira -> Done, run summary with tokens on the PR
 

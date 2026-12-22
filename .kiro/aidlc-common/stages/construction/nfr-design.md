@@ -106,8 +106,8 @@ Focus areas:
 
 ### Step 3: Collect and Analyze Answers
 
-Collect answers following stage-protocol.md §3 question flow (offer interaction mode choice, collect answers, write back to file). After collecting answers, perform MANDATORY ambiguity analysis:
-- Identify vague answers ("mix of", "not sure", "depends", "probably")
+Collect answers following stage-protocol.md §3 question flow (collect answers, write back to file). After collecting answers, perform MANDATORY ambiguity analysis:
+- Identify vague answers ("mix of", "not sure", "depends")
 - Check for contradictions between answers
 - Flag missing details needed for artifact generation
 
@@ -134,10 +134,11 @@ Generate the following in `<record>/construction/{unit-name}/nfr-design/`:
 - **observability-design.md**: Metrics collection architecture, structured logging design, distributed tracing strategy, alerting rules and escalation, dashboard specifications, SLI/SLO definitions, correlation ID propagation
 - **logical-components.md**: Logical infrastructure component inventory — service boundaries, failure domains, blast radius mapping, component isolation strategy, shared resource identification. Bridges NFR design decisions with Infrastructure Design by providing a component-level view of where NFR patterns apply.
 
-Create `<record>/construction/{unit-name}/nfr-design/traceability.json`.
-Enumerate every `NFRx.y` from this Unit's NFR requirements and map it to the
-concrete design solution (if NFR Requirements did not run, enumerate every
-`NFRn` in `requirements.md` instead):
+Create `<record>/construction/{unit-name}/nfr-design/traceability.json` by running
+`bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine sensor-traceability --stage nfr-design --output-path <that path> --write-upstream`:
+it lists every `NFRx.y` from this Unit's NFR requirements (if NFR Requirements did not run, every
+`NFRn` Requirements Analysis recorded), each with a `GAP` row. Map each to the
+concrete design solution:
 
 ```json
 {
@@ -154,7 +155,7 @@ concrete design solution (if NFR Requirements did not run, enumerate every
 ### Step 6: Completion Handoff
 
 Hand completion to `stage-protocol.md` via
-`bun .kiro/tools/aidlc.ts engine orchestrate report --stage nfr-design --result <outcome>`.
+`bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine orchestrate report --stage nfr-design --result <outcome>`.
 That `report` call owns every lifecycle transition and advancement; never perform one in prose, and never narrate this bookkeeping to the user.
 
 ### Step 7: Completion
@@ -189,6 +190,6 @@ covered by a design solution.
 
 When `directive.protocol_modules` lists `learnings`, follow
 `stage-protocol-learnings.md`: keep the diary at `directive.memory_path` while
-working and run the ritual before the approval gate, applying its bootstrap,
-`single: true`, per-unit, and gate-revision exemptions. When the module is absent,
-skip both the diary and the ritual.
+working, and take the learnings step before the approval gate; that module says
+when it asks the person anything. When the module is absent, skip both the diary
+and the step.

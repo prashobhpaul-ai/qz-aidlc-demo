@@ -2,7 +2,8 @@
 
 // Framework integrity: a manifest of hashes for AWS AI-DLC's vendored files and for the QualiZeal harness, its policy,
 // hooks, agents and plugins. Compliance fails if any of them changed. The few lines the harness itself is allowed to
-// switch (a hook's "enabled", a steering file's "inclusion", an agent's "model") are left out of the hash.
+// switch (a hook's "enabled", a steering file's "inclusion", an agent's "model") are left out of the hash, and so is
+// the reason on an approval or answer button, which each person writes in their own words.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,6 +27,7 @@ function list(dir, filter) {
 function normalized(file) {
   let s = c.readText(file).replace(/\r\n/g, '\n');
   if (/\.kiro\/hooks\/.*\.json$/.test(file)) { try { const j = JSON.parse(s); (j.hooks || []).forEach((h) => delete h.enabled); s = JSON.stringify(j); } catch { /* keep text */ } }
+  if (/\.kiro\/hooks\/qz-.*\.kiro\.hook$/.test(file)) { try { const j = JSON.parse(s); j.then.prompt = j.then.prompt.replace(/^(approve g[12]|[a-d])\s+because\b[\s\S]*$/i, '$1'); s = JSON.stringify(j); } catch { /* keep text */ } }
   if (/\.kiro\/steering\//.test(file)) s = s.replace(/^inclusion:\s*\w+\s*$/m, 'inclusion: *');
   if (/\.kiro\/agents\/qz-.*\.md$/.test(file)) s = s.replace(/^model:.*$/m, 'model: *');
   return s;

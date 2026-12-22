@@ -7,7 +7,7 @@
       "description": "Records whether a running workflow still had pending work when the assistant stopped. Advisory only on Kiro IDE: its Stop trigger cannot block a turn, so keeping the workflow moving relies on the conductor's own Stop protocol.",
       "action": {
         "type": "command",
-        "command": "bun .kiro/tools/aidlc.ts engine adapter kiro-ide continue-workflow"
+        "command": "bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine adapter kiro-ide continue-workflow"
       },
       "timeout": 3600,
       "enabled": false

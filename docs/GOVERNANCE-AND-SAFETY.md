@@ -69,9 +69,14 @@ The check trusts the GitHub connection on the machine: it proves which account i
 
 `APPROVE G1`, `APPROVE G2`, `REJECT …`, answers to questions, `PREP DEMO` and `RESET DEMO` are taken only from Kiro's UserPromptSubmit event. That event carries what the person typed, or the text of a Kiro button they pressed. A hook that fires by itself never counts. An agent cannot produce it, and the conductor is told never to type these words. Messages Kiro sends on its own (long workflow briefs, completion notices) are recognised and ignored for this purpose.
 
+## Every decision has a reason
+
+With `decisions.requireReason` on in `governance/policy.json`, an approval or an answer without a reason is not recorded. A condition ("if the tests pass"), a question, a one-word reason or a text that looks like a key is refused as well. The harness checks that a reason is there, not that it is a good one. The buttons 08, 09 and 10 carry a sample reason: edit it in `.kiro/hooks/` to your own words.
+
 ## Evidence
 
 - **Audit chain** (`observability/audit/chain.jsonl`): every hook decision, hand-off, answer, gate, commit, merge and release. Each record carries the hash of the one before it, written under a file lock so two hooks firing together cannot break the chain. `audit` verifies it and names the first broken record, if any.
+- **Decision log** (`decisions`): every decision with its reason, and what changed since.
 - **Timeline** (`timeline`): the run's events in order, with who did what on which model.
 - **Hand-off ledger** (`observability/runs/<run>/handoffs/`): one record per stage with its inputs, outputs and agent.
 - **Deliverables** (`results/<run>/`): requirements, test cases, traceability, test results, diff, review notes, pull request description and comment. They are committed with the change, so they travel with the pull request.

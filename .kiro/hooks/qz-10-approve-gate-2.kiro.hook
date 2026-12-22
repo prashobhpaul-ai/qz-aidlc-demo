@@ -1,13 +1,13 @@
 {
   "enabled": true,
   "name": "10 Approve Gate 2",
-  "description": "A person approves the change.",
+  "description": "A person approves the change, with the reason. Edit the reason to your own.",
   "version": "1",
   "when": {
     "type": "userTriggered"
   },
   "then": {
     "type": "askAgent",
-    "prompt": "APPROVE G2"
+    "prompt": "APPROVE G2 because every criterion has a passing test and compliance found nothing open"
   }
 }

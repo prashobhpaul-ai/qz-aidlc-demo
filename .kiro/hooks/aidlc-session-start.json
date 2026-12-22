@@ -7,7 +7,7 @@
       "description": "Starts an AIDLC session: notes the session opened and gives the assistant the current workflow context.",
       "action": {
         "type": "command",
-        "command": "bun .kiro/tools/aidlc.ts engine adapter kiro-ide session-start"
+        "command": "bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine adapter kiro-ide session-start"
       },
       "timeout": 1800,
       "enabled": false

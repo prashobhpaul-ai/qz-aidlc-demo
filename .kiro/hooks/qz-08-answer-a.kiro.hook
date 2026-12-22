@@ -1,13 +1,13 @@
 {
   "enabled": true,
   "name": "08 Answer A",
-  "description": "Answers the open question with option a.",
+  "description": "Answers the open question with option a, with the reason. Edit the reason to your own.",
   "version": "1",
   "when": {
     "type": "userTriggered"
   },
   "then": {
     "type": "askAgent",
-    "prompt": "a"
+    "prompt": "a because it keeps this story small and promises nothing we cannot keep"
   }
 }

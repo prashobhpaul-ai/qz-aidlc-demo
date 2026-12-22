@@ -8,21 +8,11 @@ export function createConversation(welcome = WELCOME) {
     list() {
       return messages.slice();
     },
-    add(role, text, sources = [], extra = {}) {
+    add(role, text, sources = []) {
       if (role !== 'user' && role !== 'assistant') throw new Error(`unknown role: ${role}`);
-      const message = { role, text: String(text), sources, ...extra };
+      const message = { role, text: String(text), sources };
       messages = [...messages, message];
       return message;
-    },
-    // Add one handover card for the question behind the assistant message at index, and take its button away.
-    handOver(index) {
-      const reply = messages[index];
-      if (!reply || !reply.handover) return null;
-      const asked = messages.slice(0, index).reverse().find((m) => m.role === 'user');
-      const card = { role: 'assistant', text: '', sources: [], kind: 'handover-card', question: asked ? asked.text : '', status: 'Waiting for a person' };
-      messages = messages.map((m, i) => (i === index ? { ...m, handover: false } : m));
-      messages = [...messages, card];
-      return card;
     },
     // Messages a person exchanged, not counting the welcome message.
     count() {

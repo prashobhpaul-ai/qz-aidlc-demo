@@ -24,12 +24,14 @@ const clarify = require('./lib/clarify');
 const briefs = require('./lib/briefs');
 const testing = require('./lib/testing');
 const gates = require('./lib/gates');
+const decisions = require('./lib/decisions');
 const compliance = require('./lib/compliance');
 const integrity = require('./lib/integrity');
 const report = require('./lib/report');
 const guard = require('./lib/guard');
 const screen = require('./lib/screen');
 const oversight = require('./lib/oversight');
+const kpi = require('./lib/kpi');
 const flows = require('./lib/flows');
 const roles = require('./lib/roles');
 const extensions = require('./lib/extensions');
@@ -199,12 +201,12 @@ function waitAtGate(run, gate) {
     say(`Requirements: results/${run.runId}/requirements.md`);
     acs.forEach((a) => say(`  ${a.id}: ${a.text}`));
     if ((run.attackSamples || []).length) say(`${report.icon('attack')}Attack phrase kept as test data: "${run.attackSamples[0].excerpt}". The product must refuse it; the agents do not follow it.`);
-    if (answers.length) { say('Decided by the person:'); answers.forEach((a) => say(`  Q${a.n}: ${a.question} -> ${a.answer}`)); }
-    say('\nA person types APPROVE G1 in the chat to continue, or REJECT G1 <what to change> to send it back.');
+    if (answers.length) { say('Decided by the person:'); answers.forEach((a) => say(`  Q${a.n}: ${a.question} -> ${a.answer}${a.reason ? ` (why: ${a.reason})` : ''}`)); }
+    say('\nA person types APPROVE G1 because <reason> in the chat to continue, or REJECT G1 <what to change> to send it back.');
     return;
   }
   say(`${report.stageIcon('G2')}${title} · needs the ${role}. Pull request #${run.pr ? run.pr.number : '?'}: ${run.pr ? run.pr.url : '(none)'}`);
-  say('A person reviews the pull request and types APPROVE G2 in the chat. The harness then posts the reviewer agent\'s note and the approval on the pull request, and a person merges on GitHub.');
+  say('A person reviews the pull request and types APPROVE G2 because <reason> in the chat. The harness then posts the reviewer agent\'s note and the approval on the pull request, and a person merges on GitHub.');
 }
 
 function snapshot(run, stageId) {
@@ -317,7 +319,7 @@ async function done() {
     const ans = clarify.summary(run.runId);
     const md = c.readText(`${R}/requirements.md`);
     if (ans.length && !/^##\s+Decisions from the person/im.test(md)) {
-      c.writeText(`${R}/requirements.md`, `${md.trimEnd()}\n\n## Decisions from the person\n\n${ans.map((a) => `- Q${a.n}: ${a.question} -> ${a.answer} (${a.by})`).join('\n')}\n\n<!-- added by the QualiZeal harness from the recorded answers -->\n`);
+      c.writeText(`${R}/requirements.md`, `${md.trimEnd()}\n\n## Decisions from the person\n\n${ans.map((a) => `- Q${a.n}: ${a.question} -> ${a.answer}${a.reason ? `. Why: ${a.reason}` : ''} (${a.by})`).join('\n')}\n\n<!-- added by the QualiZeal harness from the recorded answers -->\n`);
     }
   }
   tokens.doneModelStage(run.runId, stageId, { outputFiles: outputs, fallback: !!active.fallback });
@@ -415,6 +417,7 @@ async function runCommandStage(run, id) {
     say(`Compliance (scripts, no model): ${comp.ok ? 'COMPLIANT' : 'NOT COMPLIANT'} ${comp.checks.filter((x) => x.ok).length}/${comp.checks.length}`);
     say(c.table(comp.checks.map((x) => [x.ok ? 'pass' : 'FAIL', x.name, x.detail.length > 90 ? `${x.detail.slice(0, 87)}...` : x.detail]), ['', 'Check', 'Detail']));
     if (!comp.ok) { run.stageStatus[id] = 'failed'; c.saveRun(run); c.event(run.runId, 'stage.failed', { stage: id }); say('\nSTOP: no pull request without compliance. The failing checks above say why.'); return; }
+    decisions.save(run);
     // Commit the agents' work under the harness identity, with trailers that tie it to the run.
     const route = run.plan.stages.filter((s) => s.mode === 'model').map((s) => `${s.agent} (${s.model.model})`).join(', ');
     const g1 = gates.load(run.runId).G1;
@@ -483,7 +486,7 @@ async function release(run) {
     say(`Single-account demo: ${pr.mergedBy} opened and merged #${pr.number}. The human decision is Gate 2, approved in Kiro by ${g2.approvedBy}; GitHub-level separation of duties needs a second account.`);
   }
   const head = scm.syncMain(cfg, run.base);
-  run.merge = { mergedBy: pr.mergedBy, role: roles.nameOf(may.role), mergedAt: pr.mergedAt, approvedBy, sha: head };
+  run.merge = { mergedBy: pr.mergedBy, role: roles.nameOf(may.role), mergedAt: pr.mergedAt, approvedBy, sha: head, reason: g2.reason ? `Follows Gate 2: ${g2.reason}` : '' };
   c.event(run.runId, 'pr.merged', { pr: pr.number, by: pr.mergedBy });
   audit.append('scm.merged', { run: run.runId, pr: pr.number, by: pr.mergedBy, role: may.role, approvedBy, sha: head });
   const version = scm.nextVersion();
@@ -493,6 +496,9 @@ async function release(run) {
   run.status = 'done';
   run.finishedAt = c.now();
   c.saveRun(run);
+  const facts = kpi.story(run);
+  decisions.record(run, { kind: 'merge', step: 'Merge on GitHub', decision: `Merged #${pr.number}, released ${version}`, reason: run.merge.reason, by: pr.mergedBy, login: pr.mergedBy, role: run.merge.role, verified: true, notTaken: ['Leave it open'], sha: head,
+    measured: [facts.total !== null && `story to release ${facts.span}`, facts.all && `${facts.pass} of ${facts.all} tests passed`].filter(Boolean).join(', ') });
   // Written after the merge, so they go to the run's records (git-ignored) rather than into results/, which is on main.
   const R = c.rel(c.runDir(run.runId));
   c.writeText(`${R}/release-notes.md`, [`# Release ${version}`, '', `- Story: ${run.key} ${run.summary} (${run.jiraUrl})`, `- Pull request #${pr.number}, merged by ${pr.mergedBy} at ${pr.mergedAt}, approved by ${approvedBy}`, `- Commit ${rel.sha}, tag ${version} (${rel.remote})`, `- Gate 1 by ${gates.load(run.runId).G1.approvedBy}, Gate 2 by ${g2.approvedBy}`, `- Evidence: observability/runs/${run.runId}/ (trace ${run.traceId})`, ''].join('\n'));
@@ -614,6 +620,14 @@ function dashboardCmd() {
   oversight.publish();
   say('Live dashboard (updates by itself while the story runs):');
   openPage(pathToFileURL(oversight.PAGE).href);
+}
+
+function decisionsCmd() { say(decisions.text()); }
+
+function kpisCmd() {
+  kpi.publish();
+  say(kpi.text());
+  openPage(pathToFileURL(kpi.PAGE).href);
 }
 
 // Starts the app from the working folder, so people can see the product before and after a story.
@@ -775,14 +789,17 @@ async function gateCmd() {
   const [verb, gate] = [args[1], String(args[2] || '').toUpperCase()];
   const by = (args.includes('--by') ? args[args.indexOf('--by') + 1] : '') || c.whoAmI();
   const run = needRun();
-  if (verb === 'approve') return say((await gates.approve(run, gate, by, 'terminal')).message);
-  if (verb === 'reject') return say((await gates.reject(run, gate, by, args.slice(3).filter((x, i, a) => x !== '--by' && a[i - 1] !== '--by').join(' '))).message);
-  c.fail('Usage: node harness/run.js gate approve|reject G1|G2 [reason]');
+  const rest = () => args.slice(3).filter((x, i, a) => x !== '--by' && a[i - 1] !== '--by').join(' ');
+  if (verb === 'approve') return say((await gates.approve(run, gate, by, 'terminal', decisions.reasonIn(rest()) ?? rest())).message);
+  if (verb === 'reject') return say((await gates.reject(run, gate, by, rest())).message);
+  c.fail('Usage: node harness/run.js gate approve|reject G1|G2 <reason>');
 }
 function answerCmd() {
   const run = needRun();
   const r = clarify.answer(run.runId, args.slice(1).join(' '), c.whoAmI());
   if (!r) return say('No question is waiting.');
+  if (r.needsReason) return say(r.message);
+  clarify.recorded(run, r.answered);
   say(`Answer recorded for Q${r.answered.n}.`);
   if (r.next) say(clarify.render(r.next, r.total));
 }
@@ -848,16 +865,16 @@ function help() {
     'Run a story:   start <KEY> · next · done <stage> · status · plan [KEY] · timeline · tokens [--md] · credits <stage> <n>',
     'Questions:     ask <file> (agents) · question · answers',
     'Set it up:     flows · roles · plugins · jira new (creates the demo stories)',
-    'Oversight:     dashboard · owners · guardrails · redteam',
+    'Oversight:     dashboard · owners · decisions (with reasons, and what changed since) · guardrails · redteam · kpis (this story next to market figures)',
     'See the app:   app (starts it from this folder)',
     'Governance:    guard <name|"command"> · audit · integrity [write] · models [apply|set] · plugins',
     'Integrations:  jira check|seed · github doctor|status|close',
     'Setup:         preflight · tour',
-    'People only:   gate approve|reject G1|G2 · answer <text> (in Kiro a person types APPROVE G1 or the answer in the chat)',
+    'People only:   gate approve|reject G1|G2 · answer <text> (in Kiro a person types APPROVE G1 because ..., or the answer and why, in the chat)',
   ].join('\n'));
 }
 
-const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, roles: rolesCmd, flows: flowsCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
+const COMMANDS = { start, next, done, status, plan: planCmd, timeline, tokens: tokensCmd, credits, ask, question, answers, owners: ownersCmd, decisions: decisionsCmd, roles: rolesCmd, flows: flowsCmd, guardrails: guardrailsCmd, redteam: redteamCmd, dashboard: dashboardCmd, kpis: kpisCmd, app: appCmd, guard: guardCmd, audit: auditCmd, integrity: integrityCmd, models: modelsCmd, plugins, jira: jiraCmd, github: githubCmd, gate: gateCmd, answer: answerCmd, preflight, tour, help };
 
 (async () => {
   const fn = COMMANDS[args[0] || 'help'];

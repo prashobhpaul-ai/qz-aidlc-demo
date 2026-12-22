@@ -7,6 +7,7 @@
     "preflight": "node harness/run.js preflight",
     "tour": "node harness/run.js tour",
     "test": "node --test \"apps/qz-assistant/tests/unit/*.test.*\" \"apps/qz-assistant/tests/api/*.test.js\"",
+    "test:harness": "node --test \"harness/tests/*.test.js\"",
     "test:e2e": "node node_modules/@playwright/test/cli.js test --config apps/qz-assistant/playwright.config.js"
   },
   "devDependencies": {

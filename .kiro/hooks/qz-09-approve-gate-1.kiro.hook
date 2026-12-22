@@ -1,13 +1,13 @@
 {
   "enabled": true,
   "name": "09 Approve Gate 1",
-  "description": "A person approves the plan.",
+  "description": "A person approves the plan, with the reason. Edit the reason to your own.",
   "version": "1",
   "when": {
     "type": "userTriggered"
   },
   "then": {
     "type": "askAgent",
-    "prompt": "APPROVE G1"
+    "prompt": "APPROVE G1 because the plan covers every acceptance criterion and adds nothing outside the scope"
   }
 }

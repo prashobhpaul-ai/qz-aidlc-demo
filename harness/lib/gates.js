@@ -1,6 +1,7 @@
 'use strict';
 
 // Human gates. Only a person passes a gate, by typing APPROVE G1 / APPROVE G2 (or REJECT G1 <why>) in the Kiro chat.
+// Each decision is kept with the person's reason (decisions.js): APPROVE G1 because <why>.
 // The UserPromptSubmit hook records it from the person's own message; agents are refused by the guard (QZ-HUMAN-ONLY).
 // Role-based: the connected GitHub account must hold the role the flow names for the gate (roles.js).
 // Separation of duties: the approver is not the story's requester and not an agent identity.
@@ -13,6 +14,7 @@ const tracker = require('./tracker');
 const scm = require('./scm');
 const flows = require('./flows');
 const roles = require('./roles');
+const decisions = require('./decisions');
 
 function file(runId) { return path.join(c.runDir(runId), 'gates.json'); }
 function load(runId) { return c.readJson(file(runId), {}); }
@@ -29,7 +31,12 @@ function refuseReason(run, gate, by) {
   return null;
 }
 
-async function approve(run, gate, by, via = 'Kiro chat') {
+const example = (gate) => (gate === 'G2' ? 'APPROVE G2 because the tests pass and the review found nothing open' : 'APPROVE G1 because the plan covers every criterion and nothing extra');
+
+async function approve(run, gate, by, via = 'Kiro chat', reason = '') {
+  // Asked for first and recorded nowhere: the person only needs to send the line again with a reason.
+  const ask = refuseReason(run, gate, by) ? null : decisions.problem(reason, example(gate));
+  if (ask) return { ok: false, needsReason: true, message: `NOT RECORDED YET, ${gate} is still waiting. ${ask}` };
   let why = refuseReason(run, gate, by);
   let who = { login: '', role: '', verified: false };
   if (!why) {
@@ -48,25 +55,27 @@ async function approve(run, gate, by, via = 'Kiro chat') {
     return { ok: false, message: `APPROVAL REFUSED for ${gate}: ${why}` };
   }
   const g = load(run.runId);
-  g[gate] = { status: 'approved', approvedBy: by, login: who.login, role: who.role, roleName, verified: who.verified, at: c.now(), via };
+  g[gate] = { status: 'approved', approvedBy: by, login: who.login, role: who.role, roleName, verified: who.verified, at: c.now(), via, reason };
   c.writeJson(file(run.runId), g);
   run.stageStatus[gate] = 'done';
   delete run.rework; // the person accepted the rework, so later hand-outs no longer carry the old reason
   c.saveRun(run);
-  audit.append('gate.approved', { run: run.runId, gate, by, login: who.login || null, role: who.role, verified: who.verified, via });
-  c.event(run.runId, 'gate.approved', { gate, by, login: who.login, role: roleName, via });
+  audit.append('gate.approved', { run: run.runId, gate, by, login: who.login || null, role: who.role, verified: who.verified, via, reason });
+  decisions.record(run, { kind: 'gate', step: label(run, gate), decision: 'Approved', reason, by, login: who.login, role: roleName, verified: who.verified, notTaken: ['Send it back'] });
+  c.event(run.runId, 'gate.approved', { gate, by, login: who.login, role: roleName, via, reason });
   c.handoff(run.runId, gate, { mode: 'human', status: 'approved', by, via, summary: `${gate} approved by ${badge} in ${via}.` });
   const notes = [];
-  try { await tracker.comment(run.key, `${label(run, gate)} approved by ${badge} in ${via}. Run ${run.runId}.`); } catch (e) { notes.push(`Jira comment not posted: ${e.message}`); }
-  if (gate === 'G2') notes.push(...(await postApprovalOnPR(run, badge)));
+  try { await tracker.comment(run.key, `${label(run, gate)} approved by ${badge} in ${via}.${reason ? ` Reason: ${reason}` : ''} Run ${run.runId}.`); } catch (e) { notes.push(`Jira comment not posted: ${e.message}`); }
+  if (gate === 'G2') notes.push(...(await postApprovalOnPR(run, badge, reason)));
   const lines = [`${c.config('display.json').icons !== false ? '🛡️ ' : ''}HUMAN APPROVAL RECORDED: ${gate} approved by ${by} at ${new Date().toLocaleTimeString()} in ${via}.`,
     who.verified ? `Identity and role: GitHub confirms @${who.login}, who holds the ${roleName} role this gate needs.` : `Role needed: ${roleName}. GitHub is not connected, so the account was not verified.`];
+  if (reason) lines.push(`Reason kept in the decision log: ${reason}`);
   if (gate === 'G1') lines.push(`Next: ${(nextStage(run) || {}).title}. Run node harness/run.js next.`);
   if (gate === 'G2') lines.push(`The pull request is approved in Kiro. A person now merges it on GitHub${run.pr ? `: ${run.pr.url}` : ''}. Then run node harness/run.js next (release and close).`);
   return { ok: true, message: [...lines, ...notes].join('\n') };
 }
 
-async function postApprovalOnPR(run, by) {
+async function postApprovalOnPR(run, by, reason) {
   const notes = [];
   const cfg = scm.gh();
   if (!cfg || !run.pr) return ['No GitHub pull request to comment on.'];
@@ -79,6 +88,7 @@ async function postApprovalOnPR(run, by) {
     }
     await scm.comment(cfg, run.pr.number, [
       `**Gate 2 approved in Kiro** by ${by} at ${new Date().toUTCString()}.`,
+      ...(reason ? ['', `Reason: ${decisions.md(reason)}`] : []),
       '',
       'This pull request is ready for a person to merge. Agents never push to main, approve or merge: the harness guard blocks it, and the merge is recorded with the name of whoever merges.',
       '',
@@ -92,6 +102,8 @@ async function postApprovalOnPR(run, by) {
 async function reject(run, gate, by, reason) {
   const ns = nextStage(run);
   if (!ns || ns.id !== gate) return { ok: false, message: `${gate} is not the gate this run is waiting at.` };
+  const ask = decisions.settings().requireReason && !String(reason || '').trim();
+  if (ask) return { ok: false, needsReason: true, message: `NOT RECORDED YET, ${gate} is still waiting. Say what to change, like this: REJECT ${gate} the refusal text is missing` };
   const back = gate === 'G1' ? 'requirements' : run.plan.stages.some((s) => s.id === 'build') ? 'build' : 'test-finish';
   run.stageStatus[back] = 'pending';
   for (const s of run.plan.stages) {
@@ -101,9 +113,10 @@ async function reject(run, gate, by, reason) {
   run.rework = { stage: back, reason: reason || 'no reason given', by, at: c.now() };
   c.saveRun(run);
   audit.append('gate.rejected', { run: run.runId, gate, by, reason });
+  decisions.record(run, { kind: 'reject', step: label(run, gate), decision: `Sent back to ${back}`, reason, by, notTaken: ['Approve'] });
   c.event(run.runId, 'gate.rejected', { gate, by, reason });
   c.handoff(run.runId, gate, { mode: 'human', status: 'rejected', by, summary: `${gate} sent back by ${by}: ${reason}` });
   return { ok: true, message: `${gate} sent back by ${by}: "${reason}". The ${back} stage is handed out again with this reason. Run node harness/run.js next.` };
 }
 
-module.exports = { label, approve, reject, load, nextStage };
+module.exports = { example, label, approve, reject, load, nextStage };

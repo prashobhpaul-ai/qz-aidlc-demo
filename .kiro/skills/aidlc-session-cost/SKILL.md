@@ -4,7 +4,7 @@ description: >
   Read-only session cost view. Prints deterministic aggregates for the
   current workflow — duration, stage outcomes, memory entries, sensor
   firings, learnings captured — sourced entirely from
-  `bun .kiro/tools/aidlc.ts engine runtime summary`. Never mutates workflow state,
+  `bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine runtime summary`. Never mutates workflow state,
   never emits audit events, never writes files.
 argument-hint: ""
 user-invocable: true
@@ -21,7 +21,7 @@ cleared their gates, how much the orchestrator wrote to its observation
 diaries, how often sensors fired, and how many learnings were captured.
 
 Every number this skill prints comes from
-`bun .kiro/tools/aidlc.ts engine runtime summary --json` — the materialised,
+`bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine runtime summary --json` — the materialised,
 event-sourced view over `runtime-graph.json`. This skill does **no
 counting of its own**. It does not estimate tokens, does not walk the
 artefact tree, and does not read `audit.md`. If a number isn't in the
@@ -40,7 +40,7 @@ point in a workflow, including mid-stage.
 Run:
 
 ```bash
-bun .kiro/tools/aidlc.ts engine runtime summary --json
+bun --config=.kiro/tools/aidlc-bunfig.toml --no-env-file .kiro/tools/aidlc.ts engine runtime summary --json
 ```
 
 If the command exits non-zero (no `runtime-graph.json` yet — the
@@ -67,7 +67,7 @@ Otherwise parse the JSON. The shape is:
   "stages":   { "total": N, "approved": N, "failed": N, "pending": N },
   "by_phase": { "<phase>": { "total": N, "approved": N, "failed": N, "pending": N }, ... },
   "memory":   { "total": N, "interpretations": N, "deviations": N, "tradeoffs": N, "open_questions": N },
-  "sensors":  { "total": N, "passed": N, "failed": N, "budget_override": N, "incomplete": N },
+  "sensors":  { "total": N, "passed": N, "failed": N, "could_not_run": N, "budget_override": N, "incomplete": N },
   "learnings":{ "from_orchestrator": N, "from_user_addition": N }
 }
 ```
@@ -106,6 +106,7 @@ Sensors
   Fired:            {sensors.total}
   Passed:           {sensors.passed}
   Failed:           {sensors.failed}
+  Could not run:    {sensors.could_not_run}
   Budget-override:  {sensors.budget_override}
   Incomplete:       {sensors.incomplete}
 

@@ -96,6 +96,7 @@
     $('owners').replaceChildren(...(r ? r.owners : []).filter((o) => o.state !== 'pending' || o.gate).reverse().map((o) => {
       const tr = el('tr', o.doer); tr.append(el('td', '', o.step), el('td', '', o.doer === 'script' ? 'script' : o.by), el('td', '', o.owner), el('td', '', o.role ? `${o.role}${o.login ? ` · @${o.login}${o.verified ? ' ✓' : ''}` : ''}` : ''), el('td', 't', o.state === 'working' ? 'now' : o.state === 'pending' ? 'to come' : time(o.at)));
       if (o.detail) tr.firstChild.append(el('div', 'meta', `Answer: ${o.detail}`));
+      if (o.reason) tr.firstChild.append(el('div', 'meta', `Why: ${o.reason}`));
       return tr;
     }));
     $('feed').replaceChildren(...d.feed.slice(0, 16).map((f) => {

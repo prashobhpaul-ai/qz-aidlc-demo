@@ -3,7 +3,7 @@
   "distribution": "kiro-ide",
   "productName": "Kiro",
   "choiceNote": "Kiro IDE and Kiro CLI on its v3 engine",
-  "configNextStep": "open this project in Kiro IDE; if the Restricted Mode banner shows at the top of the window and you know what is in this folder, select Manage on it, then Trust; run `Developer: Reload Window` from the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the aidlc agent in the chat panel's agent picker, then run `/aidlc --doctor` (in Kiro CLI, start `kiro-cli` in the project instead and run `/aidlc --doctor`)",
+  "configNextStep": "open this project in Kiro IDE; if the Restricted Mode banner shows at the top of the window and you know what is in this folder, select Manage on it, then Trust; run `Developer: Reload Window` from the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the aidlc agent in the chat panel's agent picker, then run `/aidlc --doctor` (in Kiro CLI, start `kiro-cli --v3` in the project instead; if Kiro asks whether you trust this workspace and you know what is in this folder, choose \"Trust, continue\"; then run `/aidlc --doctor`)",
   "firstRunSteps": [
     "1. Open this folder in Kiro IDE. If the Restricted Mode banner shows at the",
     "   top of the window and you know what is in this folder, select Manage on",
@@ -14,9 +14,31 @@
     "3. Choose the aidlc agent in the chat panel's agent picker.",
     "4. /aidlc \"what you want built\"  describe your first intent",
     "",
-    "Using Kiro CLI instead? Start `kiro-cli` in this folder, then step 4."
+    "Using Kiro CLI instead? Start `kiro-cli --v3` in this folder. If Kiro asks",
+    "whether you trust this workspace and you know what is in this folder,",
+    "choose \"Trust, continue\". Then step 4."
   ],
   "editorTerminalApp": "kiro",
+  "cliFirst": {
+    "env": [
+      "TERM_PROGRAM=kiro",
+      "VSCODE_IPC_HOOK",
+      "VSCODE_PID"
+    ],
+    "configNextStep": "start `kiro-cli --v3` in the project; if Kiro asks whether you trust this workspace and you know what is in this folder, choose \"Trust, continue\"; then run `/aidlc --doctor` (in Kiro IDE, open this project instead; if the Restricted Mode banner shows at the top of the window and you know what is in this folder, select Manage on it, then Trust; run `Developer: Reload Window` from the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the aidlc agent in the chat panel's agent picker, then run `/aidlc --doctor`)",
+    "firstRunSteps": [
+      "1. Start `kiro-cli --v3` in this folder. If Kiro asks whether you trust",
+      "   this workspace and you know what is in this folder, choose",
+      "   \"Trust, continue\".",
+      "2. /aidlc \"what you want built\"  describe your first intent",
+      "",
+      "Using Kiro IDE instead? Open this folder in Kiro IDE. If the Restricted",
+      "Mode banner shows at the top of the window and you know what is in this",
+      "folder, select Manage on it, then Trust. Run \"Developer: Reload Window\"",
+      "from the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose",
+      "the aidlc agent in the chat panel's agent picker, then step 2."
+    ]
+  },
   "harnessDir": ".kiro",
   "onboarding": ".kiro/steering/aidlc-onboarding.md",
   "managedDirectories": [
@@ -40,7 +62,9 @@
           "sha256:a21217e44700aa0d6e703ebb524c4e07a3c4c12f7097d1923034b10b9a6d0549",
           "sha256:6c6ff7641c17829d77fdd023f340b938db11dcc26c734a0c452d5213f9bd19cf",
           "sha256:f9d49a8c823df8174ea7d8a83209380202e5673b5ee8c1ff6b9cce90bcfd550e",
-          "sha256:e7c17271c65f778895fe75352413c03da8a3c37c37bca2b8bcb1c447f4c8b8f3"
+          "sha256:e7c17271c65f778895fe75352413c03da8a3c37c37bca2b8bcb1c447f4c8b8f3",
+          "sha256:0f3d8cce1070c43f883aeda63341bf00e7d689916ca5f810734784fedfd6009a",
+          "sha256:96b1943a4a01d61fd7774f40d88af6374d1b0c24a2a60aa3d1758c22faa9a8c3"
         ]
       }
     },
@@ -66,7 +90,9 @@
           "sha256:94f27a88ddba31149876da0609e0eb9a36ce153f52f27898579c846daec2ff59",
           "sha256:5f6f076a5a9d8a11e1078f568c9dee091f399d9999fae89e9dffa62d8697b797",
           "sha256:6de1298dfa4c2b6916f66d372b844faf23481c8f258eedd595c1423dab8e106d",
-          "sha256:6d3bf5865f1836575715ea93d0042b9d08bcab918cc9a17a142848fe44e88bc7"
+          "sha256:6d3bf5865f1836575715ea93d0042b9d08bcab918cc9a17a142848fe44e88bc7",
+          "sha256:04d7ca868197529d9839b62c902870157743c93a6c7fd134bcebcccc8a1d263f",
+          "sha256:2aca14c7a5b75f3a4a12192b1e760f8b91b2287244f0d45aa7c4f947ed9d1e3e"
         ]
       }
     }

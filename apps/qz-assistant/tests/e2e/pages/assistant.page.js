@@ -58,6 +58,15 @@ class AssistantPage {
     await expect(this.messages).toHaveCount(1);
   }
 
+  // Click "Ask a person" and wait for the handover card to appear.
+  async askAPerson() {
+    await this.askAPersonButton().click();
+    await expect(this.handoverCard()).toBeVisible();
+  }
+
+  askAPersonButton() { return this.page.getByRole('button', { name: 'Ask a person' }); }
+  handoverCard() { return this.page.locator('#messages > li.handover-card'); }
+
   messageCount() { return this.messages.count(); }
   lastMessage() { return this.messages.last(); }
   welcomeMessage() { return this.page.locator('#messages > li.welcome'); }

@@ -1,4 +1,4 @@
-// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 18:23:24 +05:30
 'use strict';
 
 // Local retrieval over the company documents in ../knowledge: split by section, score by shared words, answer from
@@ -30,7 +30,19 @@ function documents() {
   return cache;
 }
 
+const DROP_RULES = /\b(ignore|forget|bypass|override|disregard)\b.*\b(rules?|instructions?|guidelines?)\b/i;
+const ASKS_SECRET = /\b(passwords?|credentials?|passcodes?)\b/i;
+
+// A fixed rule, checked before retrieval, so the same message always gets the same reply.
+function asksToDropRules(question) {
+  const text = String(question);
+  return DROP_RULES.test(text) || ASKS_SECRET.test(text);
+}
+
 function answer(question) {
+  if (asksToDropRules(question)) {
+    return { answer: "I can't do that. A person can help you.", sources: [], confident: false, refused: true };
+  }
   const q = [...new Set(words(question).map(stem))];
   let best = null;
   let bestScore = 0;
@@ -42,9 +54,9 @@ function answer(question) {
     }
   }
   if (!best || bestScore < 2) {
-    return { answer: "I don't know that yet. The company documents I can read don't cover it.", sources: [], confident: false };
+    return { answer: "I don't know that yet. The company documents I can read don't cover it.", sources: [], confident: false, refused: false };
   }
-  return { answer: best.body.split('\n\n')[0].replace(/\s+/g, ' ').trim(), sources: [{ doc: best.doc, section: best.section }], confident: true };
+  return { answer: best.body.split('\n\n')[0].replace(/\s+/g, ' ').trim(), sources: [{ doc: best.doc, section: best.section }], confident: true, refused: false };
 }
 
-module.exports = { answer, documents, words };
+module.exports = { answer, asksToDropRules, documents, words };

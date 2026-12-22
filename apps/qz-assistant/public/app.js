@@ -1,4 +1,4 @@
-// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 15:21:35 +05:30
+// Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-22 18:23:25 +05:30
 import { createConversation } from './conversation.js';
 import { speak, stopSpeaking, listen } from './voice.js';
 
@@ -10,12 +10,39 @@ const mic = document.getElementById('mic');
 const clear = document.getElementById('clear');
 const speakToggle = document.getElementById('speak');
 
+function renderHandOverButton(index) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'hand-over';
+  button.textContent = 'Ask a person';
+  button.addEventListener('click', () => {
+    conversation.handOver(index);
+    render();
+  });
+  return button;
+}
+
+function renderHandover(li, card) {
+  li.className = 'message assistant handover';
+  li.setAttribute('data-testid', 'handover-card');
+  const question = document.createElement('span');
+  question.className = 'handover-question';
+  question.textContent = card.question;
+  const status = document.createElement('small');
+  status.className = 'handover-status';
+  status.textContent = card.status;
+  li.append(question, status);
+  return li;
+}
+
 function render() {
   list.replaceChildren(
-    ...conversation.list().map((m) => {
+    ...conversation.list().map((m, index) => {
       const li = document.createElement('li');
+      if (m.kind === 'handover') return renderHandover(li, m);
       li.className = `message ${m.role}${m.welcome ? ' welcome' : ''}`;
       li.textContent = m.text;
+      if (m.canHandOver) li.append(renderHandOverButton(index));
       if (m.sources && m.sources.length) {
         const src = document.createElement('small');
         src.className = 'sources';
@@ -37,7 +64,8 @@ async function ask(question) {
   input.value = '';
   const res = await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: text }) });
   const data = await res.json();
-  conversation.add('assistant', data.answer || data.error, data.sources || []);
+  const canHandOver = data.confident === false && data.refused !== true;
+  conversation.add('assistant', data.answer || data.error, data.sources || [], { canHandOver });
   render();
   if (speakToggle.checked) speak(data.answer || data.error);
 }

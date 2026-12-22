@@ -42,6 +42,17 @@ class AssistantPage {
     await expect(this.messages).toHaveCount(before + 2);
   }
 
+  // Type a question and press Enter, then wait for the question and its answer to appear.
+  async askWithEnter(question) {
+    const before = await this.messages.count();
+    await this.input.fill(question);
+    await this.input.press('Enter');
+    await expect(this.messages).toHaveCount(before + 2);
+  }
+
+  async pressEnterInQuestionBox() { await this.input.press('Enter'); }
+  questionBox() { return this.input; }
+
   async askSuggestion(text) {
     const before = await this.messages.count();
     await this.page.getByRole('button', { name: text }).click();

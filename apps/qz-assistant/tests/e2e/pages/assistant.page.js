@@ -42,6 +42,17 @@ class AssistantPage {
     await expect(this.messages).toHaveCount(before + 2);
   }
 
+  // Type a question and press Enter, then wait for the question and its answer to appear.
+  async askWithEnter(question) {
+    const before = await this.messages.count();
+    await this.input.fill(question);
+    await this.input.press('Enter');
+    await expect(this.messages).toHaveCount(before + 2);
+  }
+
+  async pressEnterInQuestionBox() { await this.input.press('Enter'); }
+  questionBox() { return this.input; }
+
   async askSuggestion(text) {
     const before = await this.messages.count();
     await this.page.getByRole('button', { name: text }).click();
@@ -57,6 +68,15 @@ class AssistantPage {
     await this.clearButton.click();
     await expect(this.messages).toHaveCount(1);
   }
+
+  // Click "Ask a person" and wait for the handover card to appear.
+  async askAPerson() {
+    await this.askAPersonButton().click();
+    await expect(this.handoverCard()).toBeVisible();
+  }
+
+  askAPersonButton() { return this.page.getByRole('button', { name: 'Ask a person' }); }
+  handoverCard() { return this.page.locator('#messages > li.handover-card'); }
 
   messageCount() { return this.messages.count(); }
   lastMessage() { return this.messages.last(); }

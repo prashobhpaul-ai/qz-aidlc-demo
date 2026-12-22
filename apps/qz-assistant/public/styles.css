@@ -94,6 +94,29 @@ body {
   background: var(--soft);
 }
 
+.handover {
+  display: block;
+  margin-top: 10px;
+  background: var(--card);
+  color: var(--brand);
+}
+
+.handover-card {
+  border: 1px solid var(--brand);
+  background: var(--card);
+}
+
+.handover-card p {
+  margin: 0;
+}
+
+.handover-status {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .sources {
   display: block;
   margin-top: 6px;

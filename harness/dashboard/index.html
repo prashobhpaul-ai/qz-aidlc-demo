@@ -93,11 +93,11 @@
     const tiles = [
       [c.storiesBlocked + c.chatFlagged, 'prompt attacks caught'], [c.allowed + c.refused, 'agent actions checked'], [c.refused, 'actions refused'],
       [c.approvals + c.answers + c.merges, 'decisions by people'], [d.chain.records, d.chain.ok ? 'audit records, chain intact ✓' : '✗ audit chain BROKEN'],
-      ...(r ? [[`~${k(r.tokens.used)}`, 'tokens, estimated']] : []),
+      ...(r ? [[k(r.tokens.used), 'tokens used, as counted by Claude'], [`$${r.tokens.cost.toFixed(2)}`, 'at API list prices']] : []),
     ];
     $('tiles').replaceChildren(...tiles.map(([n, t]) => { const e = el('div', 'tile'); e.append(el('strong', '', n), el('span', '', t)); return e; }));
     $('owners').replaceChildren(...(r ? r.owners : []).filter((o) => o.state !== 'pending' || o.gate).reverse().map((o) => {
-      const tr = el('tr', o.doer); tr.append(el('td', '', o.step), el('td', '', o.doer === 'script' ? 'script' : o.by), el('td', '', o.owner), el('td', '', o.role ? `${o.role}${o.login ? ` · @${o.login}${o.verified ? ' ✓' : ''}` : ''}` : ''), el('td', 't', o.state === 'working' ? 'now' : o.state === 'pending' ? 'to come' : time(o.at)));
+      const tr = el('tr', o.doer); tr.append(el('td', '', o.step), el('td', '', o.doer === 'script' ? 'script' : `${o.by}${o.model ? ` · ${o.model}` : ''}`), el('td', '', o.owner), el('td', '', o.role ? `${o.role}${o.login ? ` · @${o.login}${o.verified ? ' ✓' : ''}` : ''}` : ''), el('td', 't', o.state === 'working' ? 'now' : o.state === 'pending' ? 'to come' : time(o.at)));
       if (o.detail) tr.firstChild.append(el('div', 'meta', `Answer: ${o.detail}`));
       if (o.reason) tr.firstChild.append(el('div', 'meta', `Why: ${o.reason}`));
       return tr;

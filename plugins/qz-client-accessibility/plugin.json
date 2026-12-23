@@ -1,23 +1,31 @@
 {
   "name": "qz-client-accessibility",
-  "version": "1.0.0",
-  "description": "Example of a client plugin: accessibility as a rule of the house. Its own reviewer agent replaces the standard one, and three accessibility rules join the scripted checks.",
-  "why": "Every client has rules of its own (accessibility, a regulation, a design system). They are added as a plugin next to the engine, so the engine stays the same for everyone and can be updated.",
-  "contributes": {
-    "agents": [".kiro/agents/qz-accessibility-reviewer.md"]
-  },
+  "version": "1.1.0",
+  "description": "Example of a client's own rules: accessibility. Three extra code rules, a section in every review, and a line in the briefs.",
   "overlay": {
-    "agents": { "qz-accessibility-reviewer": "small" },
-    "routing": { "reviewer": { "S": "qz-accessibility-reviewer", "M": "qz-accessibility-reviewer", "L": "qz-accessibility-reviewer" } },
     "codePolicy": [
-      { "id": "A11Y-FOCUS-HIDDEN", "match": "outline\\s*:\\s*(none|0)\\b", "message": "People who use a keyboard must see where they are." },
-      { "id": "A11Y-TAB-ORDER", "match": "tabindex\\s*=\\s*[\"'][1-9]", "message": "A positive tabindex breaks the reading order." },
-      { "id": "A11Y-IMG-ALT", "match": "<img(?![^>]*\\balt=)[^>]*>", "message": "Every picture needs alternative text." }
+      {
+        "id": "A11Y-FOCUS-HIDDEN",
+        "match": "outline\\s*:\\s*(none|0)\\b",
+        "message": "People who use a keyboard must see where they are."
+      },
+      {
+        "id": "A11Y-TAB-ORDER",
+        "match": "tabindex\\s*=\\s*[\"'][1-9]",
+        "message": "A positive tabindex breaks the reading order."
+      },
+      {
+        "id": "A11Y-IMG-ALT",
+        "match": "<img(?![^>]*\\balt=)[^>]*>",
+        "message": "Every picture needs alternative text."
+      }
     ],
-    "reviewSections": ["Accessibility"],
+    "reviewSections": [
+      "Accessibility"
+    ],
     "briefs": {
-      "build": "Accessibility (client plugin): new controls are real buttons with a visible name, work with the keyboard, and new status text is announced to screen readers.",
-      "review": "Accessibility (client plugin): review-notes.md needs an \"## Accessibility\" section: keyboard, visible names, screen-reader announcements, contrast. Say what you checked and what you could not check."
+      "build": "Accessibility: new controls are real buttons and labelled inputs, work with the keyboard, and new status text is announced to screen readers.",
+      "review": "Accessibility: review-notes.md needs an \"## Accessibility\" section: keyboard, visible names, screen-reader announcements, contrast. Say what you checked and what a person still has to check by hand."
     }
   }
 }

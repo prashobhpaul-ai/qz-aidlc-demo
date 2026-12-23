@@ -2,7 +2,7 @@
 
 // The decision log: every choice a person makes, with the reason in their own words, kept for later reference.
 //   what is kept   the decision, who took it and in which role, the options not taken, the reason, and the setup it was
-//                  taken in (story text, AI-DLC version, model routing, rules, the app's documents)
+//                  taken in (story text, AI-DLC version, model routing, rules, the app's data)
 //   where          observability/decisions.jsonl on this machine, the audit chain, the pull request and the Jira story;
 //                  the decisions made before the pull request are also committed with it (results/<run>/decisions.json)
 //   review()       later: what has changed since, in the data and in the approach, next to the outcome the story promised
@@ -15,8 +15,8 @@ const audit = require('./audit');
 const workitems = require('./workitems');
 
 const FILE = path.join(c.OBS, 'decisions.jsonl');
-const APP = 'apps/qz-assistant';
-const DOCS = `${APP}/knowledge`;
+const { APP } = c;
+const DOCS = `${APP}/data`;
 const MAX = 400;
 const KINDS = { answer: 'Question', gate: 'Approval', reject: 'Sent back', merge: 'Merge', impact: 'Impact seen' };
 
@@ -53,7 +53,7 @@ const govern = (...files) => hash(files.map((f) => c.readText(`governance/${f}`)
 function setup(run) {
   return {
     story: hash(c.readText(run.workItem)), workItem: run.workItem,
-    method: (c.readJson('.kiro/tools/data/aidlc-stamp.json', {}) || {}).frameworkVersion || '',
+    method: (c.readJson('.claude/tools/data/aidlc-stamp.json', {}) || {}).frameworkVersion || '',
     models: govern('model-routing.json', 'plugins.json'), rules: govern('policy.json', 'roles.json', 'flows.json'),
     commit: run.baseSha || '',
   };
@@ -122,7 +122,7 @@ function review() {
     if (merge) {
       const docs = changed(merge.sha, DOCS); const code = changed(merge.sha, APP, DOCS);
       compared = !!(docs && code);
-      if (docs && docs.length) data.push(`${docs.length} document(s) the app answers from`);
+      if (docs && docs.length) data.push(`${docs.length} sample data file(s)`);
       if (code && code.length) approach.push(`${code.length} app or test file(s)`);
     }
     const seen = mine.filter((e) => e.kind === 'impact').pop();

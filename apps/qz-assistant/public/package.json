@@ -1,4 +1,0 @@
-{
-  "$comment": "Browser modules: lets node --check and node:test read these files as ES modules.",
-  "type": "module"
-}

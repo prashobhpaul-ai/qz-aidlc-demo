@@ -1,7 +1,7 @@
 'use strict';
 
 // What people read: the plan, the status line, the timeline, the token report, the pull-request evidence and the run
-// summary. Plain text for the Kiro chat, Markdown for GitHub and the results folder.
+// summary. Plain text for the chat, Markdown for GitHub and the results folder.
 
 const path = require('node:path');
 const c = require('./common');
@@ -12,9 +12,8 @@ const flows = require('./flows');
 const decisions = require('./decisions');
 
 const short = (m) => (m && m.label ? m.label.replace(/^Claude /, '') : '-');
-// While Kiro runs every stage in the open chat, the router's model is a plan, not what ran: never present it as the doer.
-const inline = () => (c.config('model-routing.json').dispatch || 'inline') === 'inline';
-const money = (x) => `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)}`;
+const money = (x) => `$${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)}`;
+const k = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 
 function planText(run) {
   const p = run.plan;
@@ -32,9 +31,9 @@ function planText(run) {
   return lines.join('\n');
 }
 
-// ---------- the look in the Kiro chat: icons, a QZ banner and a status card (plain text, no markdown) ----------
+// ---------- the look in the chat: icons, a QZ banner and a status card (plain text, no markdown) ----------
 const STAGE_ICON = { intake: '📥', route: '🧭', requirements: '📝', design: '📐', G1: '🛡️', 'test-design': '🧪', build: '🔨', checks: '✅', 'test-scripts': '🧾', 'test-finish': '🤖', 'test-run': '🏃', review: '🔍', compliance: '📋', G2: '🛡️', release: '🚀' };
-const AGENT_ICON = { 'qz-conductor': '🎼', 'qz-analyst': '🔎', 'qz-architect': '📐', 'qz-developer': '💻', 'qz-developer-pro': '💻', 'qz-automation': '🤖', 'qz-reviewer': '🧐', 'qz-accessibility-reviewer': '♿' };
+const AGENT_ICON = { 'qz-conductor': '🎼', 'qz-analyst': '🔎', 'qz-architect': '📐', 'qz-developer': '💻', 'qz-developer-pro': '💻', 'qz-automation': '🤖', 'qz-reviewer': '🧐' };
 const iconsOn = () => c.config('display.json').icons !== false;
 const icon = (map, k) => (iconsOn() && map[k] ? `${map[k]} ` : '');
 const EVENT_ICON = { attack: '🚨', guard: '🛡️', person: '👤', script: '⚙️' };
@@ -44,7 +43,7 @@ const agentIcon = (id) => icon(AGENT_ICON, id);
 
 const BANNER = [
   '  ▄▀▀▄  ▀▀▀█   QualiZeal AI-DLC',
-  '  █  █   ▄▀    AWS AI-DLC method · QualiZeal harness in control',
+  '  █  █   ▄▀    AWS AI-DLC method · on Claude Code',
   '  ▀▄▄▀▄ █▄▄▄   governance · observability · security',
 ].join('\n');
 
@@ -74,12 +73,11 @@ function card(run) {
   else stage = `${ic ? '🏁 ' : ''}Run complete${run.release ? ` · released ${run.release.version}` : ''}`;
   const t = tokens.report(run);
   const p = progress(run);
-  const k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
   const lines = [
     `━━ QZ AI-DLC ━━ ${flows.of(run).name} · ${run.key} · ${run.summary} · tier ${run.tier}`,
     `${ic ? '📍 ' : ''}Stage   ${stage}`,
     `${ic ? '⏱️ ' : ''}Time    ${elapsed(run)} since start`,
-    `${ic ? '🔢 ' : ''}Tokens  ~${k(t.total.tokens)} estimated · baseline ~${k(t.baseline.tokens)}`,
+    `${ic ? '🔢 ' : ''}Tokens  ${t.known ? `${k(t.total.tokens)} used, ${k(t.total.output)} of them written · ${money(t.total.cost)} at list prices` : 'none used yet'}`,
     `${ic ? '📊 ' : ''}Done    ${p.bar} ${p.pct}% · ${p.done} of ${p.total} stages`,
   ];
   if (q) lines.push(`${ic ? '❓ ' : ''}Waiting question ${q.n} of ${clarify.asked(run.runId)} for you`);
@@ -105,7 +103,7 @@ function statusText(run) {
     card(run), '',
     c.table(rows, ['Phase', 'Stage', 'Who', 'Status']), '',
     `Branch ${run.branch} · Jira ${run.key} ${run.jiraStatus || ''}${run.pr ? ` · PR #${run.pr.number} ${run.pr.url}` : ''}`,
-    `Tokens so far: ~${c.fmtInt(t.total.tokens)} estimated on agent stages (baseline ~${c.fmtInt(t.baseline.tokens)}). Details: node harness/run.js tokens`,
+    `Tokens so far: ${c.fmtInt(t.total.tokens)}, ${money(t.total.cost)} at list prices. Details: node harness/run.js tokens`,
   ].join('\n');
 }
 
@@ -122,59 +120,45 @@ function timelineText(run) {
   return [`Timeline of ${run.runId} (${ev.length} events: hooks, agents, gates, stages)`, '', ...ev.map(fmt)].join('\n');
 }
 
+const NOTE = 'Token counts are the ones the API returned, read from Claude Code\'s own session records. Cost is those counts at public API list prices; a team or enterprise seat is not billed per token.';
+
 function tokensText(run) {
+  tokens.refresh(run);
   const t = tokens.report(run);
-  const rows = t.rows.map((r) => [r.phase, r.id, r.mode, r.agent, r.model, r.mode === 'agent' || r.mode === 'fallback' ? c.fmtInt(r.input) : '-', r.mode === 'agent' || r.mode === 'fallback' ? c.fmtInt(r.output) : '-', r.cost ? money(r.cost) : '-', r.credits ?? '', r.note || '']);
-  const phaseRows = Object.entries(t.phases).map(([p, v]) => [p, c.fmtInt(v.input), c.fmtInt(v.output), c.fmtInt(v.input + v.output), money(v.cost)]);
-  const lv = t.levers;
-  const totalLever = lv.scripted + lv.rightSized + lv.packed + lv.skipped;
-  const pct = (x) => (totalLever ? `${Math.round((x / totalLever) * 100)}%` : '-');
+  const n = (r, key) => (r.requests ? k(r[key]) : '-');
+  const row = (r, stage) => [r.phase || '', stage, r.agent, r.model, r.requests || '-', n(r, 'input'), n(r, 'cacheWrite'), n(r, 'cacheRead'), n(r, 'output'), r.requests ? money(r.cost) : '-'];
+  const agents = t.rows.filter((r) => r.mode === 'agent');
   return [
-    `Token report · ${run.key} · tier ${run.tier}`,
-    `Estimated from what the harness measured (characters / ${t.charsPerToken} per token). Kiro bills in credits: record them with node harness/run.js credits <stage> <n>.`,
-    ...((c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ['Dispatch: inline. Each agent stage ran in the conductor\'s chat, on the chat\'s model. The Model column is the router\'s choice; the cost index prices that route.'] : []),
+    `Token report · ${run.key} · size ${run.tier}`,
     '',
-    c.table(rows, ['Phase', 'Stage', 'Mode', 'Agent', 'Model', 'In', 'Out', 'Cost idx', 'Credits', 'Note']),
+    c.table([...agents.map((r) => row(r, r.title)), row({ ...t.conductor, agent: 'conductor' }, 'Main chat'), row({ ...t.total, agent: '', model: '' }, 'Total')], ['Phase', 'Stage', 'Agent', 'Model that ran', 'Requests', 'New in', 'To cache', 'From cache', 'Written', 'Cost']),
     '',
-    'By phase (agent stages):',
-    c.table(phaseRows, ['Phase', 'In', 'Out', 'Total', 'Cost idx']),
-    '',
-    `Total: ~${c.fmtInt(t.total.tokens)} tokens (in ${c.fmtInt(t.total.input)}, out ${c.fmtInt(t.total.output)}), cost index ${money(t.total.cost)}${t.total.credits ? `, ${t.total.credits} Kiro credits recorded` : ''}.`,
-    ...(t.total.projectedStages ? [`Includes ~${c.fmtInt(t.total.projected)} projected for ${t.total.projectedStages} stage(s) done by a prepared fallback: what the agent would have read and written, not tokens a model spent.`] : []),
-    `Baseline (no harness: every stage on ${t.baseline.model}, whole repository as context, skipped AWS stages run): ~${c.fmtInt(t.baseline.tokens)} tokens, cost index ${money(t.baseline.cost)}.`,
-    `Saving: ~${c.fmtInt(t.saving.tokens)} tokens, ${t.saving.pct}% of the estimated cost on the routed models.`,
-    '',
-    'Where the saving came from:',
-    c.table([
-      ['Scripts instead of models', `${run.plan.stages.filter((s) => s.mode === 'command').length} stages`, money(lv.scripted), pct(lv.scripted)],
-      ['Right-sized models', 'router picks per stage', money(lv.rightSized), pct(lv.rightSized)],
-      ['Packed context', 'only what each stage needs', money(lv.packed), pct(lv.packed)],
-      ['AWS stages skipped or folded', `${t.skippedAws} stages`, money(lv.skipped), pct(lv.skipped)],
-    ], ['Lever', 'How', 'Cost idx saved', 'Share']),
-    'Cost index = list price in USD per million tokens of the model used (governance/model-routing.json). It compares routes; it is not your bill.',
+    `${t.scripts} stages ran as scripts and used no model.`,
+    ...(t.known && t.onLargest.cost > t.total.cost ? [`The same requests priced as if ${t.onLargest.model} had answered all of them: ${money(t.onLargest.cost)}. Choosing the model per stage took ${Math.round((1 - t.total.cost / t.onLargest.cost) * 100)}% off that.`] : []),
+    NOTE,
   ].join('\n');
 }
 
 function tokensMarkdown(run) {
+  tokens.refresh(run);
   const t = tokens.report(run);
-  const rows = t.rows.filter((r) => r.mode !== 'person');
+  const line = (r, stage) => `| ${r.phase || ''} | ${stage} | ${r.agent} | ${r.model} | ${r.requests} | ${c.fmtInt(r.input + r.cacheWrite)} | ${c.fmtInt(r.cacheRead)} | ${c.fmtInt(r.output)} | ${money(r.cost)} |`;
   return [
-    `| Phase | Stage | Done by | ${inline() ? 'Routed model' : 'Model'} | Tokens in | Tokens out |`, '|---|---|---|---|---:|---:|',
-    ...rows.map((r) => `| ${r.phase} | ${r.id} | ${r.mode === 'script' ? 'script' : r.mode === 'fallback' ? `${r.agent} (prepared, projected)` : r.agent} | ${r.model} | ${r.mode === 'script' ? '0' : c.fmtInt(r.input)} | ${r.mode === 'script' ? '0' : c.fmtInt(r.output)} |`),
+    '| Phase | Stage | Done by | Model that ran | Requests | Read new | Read from cache | Written | Cost |', '|---|---|---|---|---:|---:|---:|---:|---:|',
+    ...t.rows.filter((r) => r.mode === 'agent').map((r) => line(r, r.title)),
+    line({ ...t.conductor, agent: 'conductor' }, 'Main chat'),
+    `| | **Total** | | | ${t.total.requests} | ${c.fmtInt(t.total.input + t.total.cacheWrite)} | ${c.fmtInt(t.total.cacheRead)} | ${c.fmtInt(t.total.output)} | **${money(t.total.cost)}** |`,
     '',
-    ...Object.entries(t.phases).map(([p, v]) => `- ${p}: ~${c.fmtInt(v.input + v.output)} tokens`),
-    `- **Total: ~${c.fmtInt(t.total.tokens)} tokens** against a baseline of ~${c.fmtInt(t.baseline.tokens)} with no harness (every stage on ${t.baseline.model}, whole repository as context). **${t.saving.pct}% lower estimated cost on the routed models.**`,
-    ...(t.total.projectedStages ? [`- Includes ~${c.fmtInt(t.total.projected)} projected for ${t.total.projectedStages} stage(s) done by a prepared fallback (what the agent would have read and written, not model spend).`] : []),
-    `- Levers: ${run.plan.stages.filter((s) => s.mode === 'command').length} stages run as scripts (0 tokens), models sized per stage, context packed per stage, ${t.skippedAws} AWS stages skipped or folded for a tier ${run.tier} change.`,
+    `${t.scripts} more stages ran as scripts and used no model.${t.known && t.onLargest.cost > t.total.cost ? ` The same requests on ${t.onLargest.model} throughout would be ${money(t.onLargest.cost)}.` : ''}`,
     '',
-    `<sub>Token counts are estimates from measured text (characters / ${t.charsPerToken}); Kiro bills in credits${t.total.credits ? ` (${t.total.credits} recorded)` : ''}.${(c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ' Agent stages ran inline in the Kiro chat (Kiro IDE cannot dispatch custom sub-agents yet); the model shown is the router\'s choice, not what ran.' : ''}</sub>`,
+    `<sub>${NOTE}</sub>`,
   ].join('\n');
 }
 
-function prEvidence(run, comp, checks, testRun) {
+function prEvidence(run, comp, checks, testRun, impactLine) {
   const g1 = c.readJson(path.join(c.runDir(run.runId), 'gates.json'), {}).G1 || {};
   const t = tokens.report(run);
-  const route = run.plan.stages.filter((s) => s.mode === 'model').map((s) => `${s.agent} (${short(s.model)})`).join(' → ');
+  const route = run.plan.stages.filter((s) => s.mode === 'model').map((s) => `${s.agent} (${tokens.ranOn(run, s.id) || 'not run'})`).join(' → ');
   const answers = clarify.summary(run.runId);
   return [
     '---',
@@ -182,16 +166,17 @@ function prEvidence(run, comp, checks, testRun) {
     '',
     '| | |', '|---|---|',
     `| Jira | [${run.key}](${run.jiraUrl}) ${run.summary} |`,
-    `| Tier and route | ${run.tier}: ${route} |`,
+    `| Size and agents | ${run.tier}: ${route} |`,
     `| Clarifications | ${answers.length ? answers.map((a) => `Q${a.n} → ${decisions.md(a.answer)}${a.reason ? `. Why: ${decisions.md(a.reason)}` : ''}`).join('<br>') : 'none needed'} |`,
     `| Flow | ${flows.of(run).name} |`,
-    `| Gate 1 | approved by ${g1.approvedBy || '-'}${g1.login ? ` (@${g1.login}, ${g1.roleName})` : ''} in Kiro${g1.reason ? `. Why: ${decisions.md(g1.reason)}` : ''} |`,
+    `| Gate 1 | approved by ${g1.approvedBy || '-'}${g1.login ? ` (@${g1.login}, ${g1.roleName})` : ''}${g1.reason ? `. Why: ${decisions.md(g1.reason)}` : ''} |`,
     ...(checks ? [`| Checks | ${checks.results.filter((x) => x.ok).length}/${checks.results.length} pass: ${checks.results.map((x) => x.name).join(', ')} |`] : []),
     `| Tests | unit + API ${testRun.unit.pass}/${testRun.unit.total}; end to end ${testRun.e2e.ran ? `${testRun.e2e.passed}/${testRun.e2e.total} (${testRun.e2e.browser})` : 'not run'} |`,
+    `| Code impact | ${impactLine} |`,
     `| Compliance | ${comp.checks.filter((x) => x.ok).length}/${comp.checks.length}: ${comp.checks.map((x) => x.name).join(', ')} |`,
-    `| Tokens so far | ~${c.fmtInt(t.total.tokens)} estimated (baseline ~${c.fmtInt(t.baseline.tokens)}) |`,
+    `| Tokens so far | ${c.fmtInt(t.total.tokens)}, ${money(t.total.cost)} at API list prices |`,
     '',
-    'Merging is a human decision: approve in Kiro (`APPROVE G2` and why), then a person merges here. Agents never push to main, approve or merge.',
+    'Merging is a human decision: a person approves Gate 2 in the chat (`APPROVE G2` and why), then a person merges here. Agents never push to main, approve or merge.',
     '',
     `<sub>Opened by the QualiZeal harness · QZ-Run: ${run.runId} · trace ${run.traceId}</sub>`,
   ].join('\n');
@@ -203,11 +188,13 @@ function runSummaryMarkdown(run, rel) {
     '',
     `Merged by ${run.merge.mergedBy} on GitHub (approved by ${run.merge.approvedBy}). Tag ${rel.version} on ${rel.sha}. Jira ${run.key} moved to Done by the harness.`,
     '',
-    '#### Tokens, phase by phase',
+    `Approved content and merged content match: ${rel.seal}.`,
+    '',
+    '#### What each agent used',
     tokensMarkdown(run),
     '',
     `<sub>QZ-Run: ${run.runId} · trace ${run.traceId} · every step is in the audit chain</sub>`,
   ].join('\n');
 }
 
-module.exports = { inline, icon: eventIcon, card, BANNER, stageIcon, agentIcon, planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };
+module.exports = { money, icon: eventIcon, card, BANNER, stageIcon, agentIcon, planText, statusLine, statusText, timelineText, tokensText, tokensMarkdown, prEvidence, runSummaryMarkdown, short };

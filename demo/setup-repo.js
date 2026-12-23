@@ -38,7 +38,7 @@ const scm = require('../harness/lib/scm');
   }
   if (!hasCommit) {
     g(['add', '-A']);
-    const r = g(['commit', '-q', '-m', 'QualiZeal AI-DLC demo: initial']);
+    const r = g(['commit', '-q', '-m', 'QualiZeal AI-DLC on Claude Code']);
     if (!r.ok) { say(`STOP: the first commit failed: ${r.err}`); process.exitCode = 1; return; }
     say(`First commit made: ${scm.sha('HEAD', true)} (${g(['ls-files']).out.split('\n').filter(Boolean).length} files).`);
   }
@@ -47,7 +47,7 @@ const scm = require('../harness/lib/scm');
   const run = c.activeRun();
   if (hasCommit && !(run && run.status === 'running') && scm.currentBranch() === 'main' && scm.dirty().length) {
     g(['add', '-A']);
-    const r = g(['commit', '-q', '-m', 'QualiZeal AI-DLC demo: package update']);
+    const r = g(['commit', '-q', '-m', 'QualiZeal AI-DLC on Claude Code: update']);
     if (r.ok) say(`Changed files committed on main: ${scm.sha('HEAD', true)}.`);
   }
   if (scm.currentBranch() !== 'main') {

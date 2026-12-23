@@ -1,62 +1,35 @@
-QualiZeal AI-DLC: what is in this repository and why
-====================================================
+QualiZeal AI-DLC on Claude Code: what is in this repository
+===========================================================
 
-1. AWS AI-DLC, used as published                    2. What QualiZeal adds around it
-   .kiro/aidlc-common/stages   33 stage files          harness/          deterministic stage engine (node harness/run.js)
-   .kiro/agents/aidlc-*        14 AWS personas         .kiro/agents/qz-* 8 custom agents, each on its own model
-   .kiro/hooks/aidlc-*         AWS ritual hooks        .kiro/hooks/qz-*  4 hooks: guard, human turn, session, agent log
-   aidlc/                      AWS workspace            plugins/          5 plugins that compose the above into Kiro, 1 client example
-   Version 2.11.1, unchanged, checked by hash.          governance/       policy, model routing, Definition of Ready
-                                                        Jira + GitHub     the story moves on the board; the PR carries the work
+1. The method, as published by AWS                2. What QualiZeal adds around it
+   .claude/aidlc-common   AI-DLC 2.12.0,             harness/          the stage engine (node harness/run.js)
+                          Claude Code build,         .claude/agents    6 stage agents, each on its own model
+                          checked by hash            .claude/skills    the /qz- commands
+                                                     .claude/settings  5 hooks: session, message, guard, agent start and stop
+                                                     governance/       policy, roles, model routing, prices, readiness
+                                                     plugins/          a client's own rules, added without touching the engine
 
-3. One story, start to merge (AWS phases, who does each stage)
-   INCEPTION     prompt-attack screening ... script    a story that carries orders for the agent is blocked, 0 tokens
-                 intake + readiness ........ script    Definition of Ready; a vague story goes back to Jira, 0 tokens
-                 sizing + routing .......... script    tier S/M/L; agent and model per stage; AWS stages run/skip with AWS's reasons
-                 requirements .............. qz-analyst (small model)   asks the person, one multiple-choice question at a time, max 5
-                 functional design ......... qz-architect (large)       tier M and L only
-                 GATE 1 .................... a person   APPROVE G1 because ... in the chat; the agent cannot approve its own plan
-   CONSTRUCTION  test design ............... script    test cases from the acceptance criteria, before code exists
-                 build ..................... qz-developer (medium) or qz-developer-pro (large)
-                 7 checks .................. script    format, lint, secrets, tests, coverage, criteria traced, policy
-                 test skeletons ............ script    Playwright specs on the page-object framework
-                 test automation ........... qz-automation (small)
-                 test run .................. script    unit, API and end to end in a real browser
-                 review + PR write-up ...... qz-reviewer (small)  never the agent that wrote the code
-                 compliance + pull request . script    7 compliance checks, then commit, push, PR; Jira -> In Review
-                 GATE 2 .................... a person   APPROVE G2 because ... in Kiro posts the note, the approval and its reason on the PR
-   RELEASE       merge ..................... a person on GitHub (never an agent)
-                 release ................... script    tag, Jira -> Done, run summary with tokens on the PR
+3. One story, start to merge
+   INCEPTION     screening ................. script    a story with orders for the agent is blocked, 0 tokens
+                 readiness ................. script    a vague story goes back to Jira with questions, 0 tokens
+                 sizing and routing ........ script    an agent and a model for each stage
+                 requirements .............. qz-analyst    asks a person about anything the story leaves open
+                 functional design ......... qz-architect  size M and L
+                 GATE 1 .................... a person      APPROVE G1 because ...
+   CONSTRUCTION  test design ............... script    test cases from the criteria, before code exists
+                 build ..................... qz-developer  tests first
+                 9 checks .................. script    format, lint, secrets, tests, coverage, criteria, policy, owner, scripts run
+                 test skeletons ............ script    browser tests on the page-object framework
+                 test automation ........... qz-automation
+                 test run and code impact .. script    unit, API, a real browser; what else depends on the change
+                 review and PR text ........ qz-reviewer   did not write the code and cannot run commands
+                 compliance, pull request .. script    8 of 8 or no pull request; Jira moves to In Review
+                 GATE 2 .................... a person      APPROVE G2 because ... The approved files are sealed
+   RELEASE       merge ..................... a person on GitHub
+                 release ................... script    only if what was merged is what was approved; tag, Jira to Done, token report
 
-4. Hooks: when each fires and what it does
-   qz-guard-tool-call   PreToolUse, agent reads, writes, commands, hand-offs policy + run context -> allow or refuse (exit 2, the call never runs);
-                                                                            audit record; token meter; "agent dispatched" on the timeline
-   qz-human-turn        UserPromptSubmit, every message the person sends   APPROVE / REJECT gates and answers to questions come only from here
-   qz-session-start     SessionStart, every new chat                       harness rules and where the run is
-   qz-log-subagent      PostToolUse, when a custom agent finishes           which agent finished which stage, reply size -> token ledger
-   aidlc-* (AWS)        off in demo mode (node demo/hooks.js quiet)        AWS's own ritual for /aidlc; turn on with: node demo/hooks.js full
-
-5. Plugins (node harness/run.js plugins)
-   qz-platform          guard, audit chain, human gates, compliance, integrity
-   qz-delivery          readiness, router, stage map onto AWS AI-DLC, briefs, clarifying questions, the conductor and stage agents
-   qz-test-automation   test design, checks, spec skeletons, page objects, automation agent, test run
-   qz-observability     timeline, hand-off ledger, token meter, reports on the PR and the story
-   qz-integrations      Jira and GitHub adapters
-   qz-client-accessibility  example of a client plugin: its own reviewer agent and three extra rules
-
-6. Governance and safety, in one line each
-   Prompt attacks: stories and chat messages are screened by rule; the guard refuses the action even if a message gets through.
-   Ownership: every step has a doer and one accountable person (node harness/run.js owners); live page (node harness/run.js dashboard).
-   Roles: every approval needs a role, checked against the GitHub account (node harness/run.js roles).
-   Flows: AI-DLC, PDLC and AI-STLC on one engine (node harness/run.js flows).
-   Red team: a fixed set of attacks checked against the live rules (node harness/run.js redteam).
-   Tiers 0-3: read / write in scope / harness actions / people only (approve, answer, push, merge, release).
-   Stage scope: each stage writes only where it may. Open question: nothing changes until the person answers.
-   Separation of duties: requester cannot approve; writer is not reviewer; PR author account cannot be the merger.
-   Evidence: hash-chained audit log, hand-offs, timeline, compliance 7/7 before any PR, framework hashes unchanged.
-
-7. Model selection and tokens (node harness/run.js tokens)
-   Scripts, not models, for 8 of 14 stages. Smallest capable model per stage. Only the context a stage needs.
-   AWS stages skipped or folded when AWS's own conditions say so. Not-ready stories cost nothing.
-   Measured: every brief, context file, tool call and agent reply. Reported per stage, per phase, total, and against
-   a no-harness baseline (every stage on the largest model, whole repository as context). Kiro credits recorded too.
+4. Where to look
+   /qz-dashboard  live page       /qz-owners    who did and who answers for each step
+   /qz-decisions  why             /qz-impact    what the change touches
+   /qz-tokens     what each agent used, from Claude Code's own records
+   /qz-guardrails and /qz-redteam   what is refused, and proof that it still is

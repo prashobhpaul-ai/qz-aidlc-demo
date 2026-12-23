@@ -23,6 +23,6 @@ Do not: use marketing words ("seamless", "robust", "leverage"), emoji, or restat
 
 ## pr-comment.md
 
-3 to 6 sentences, first person, posted when the change is approved in Kiro. Example of the tone:
+3 to 6 sentences, first person, posted when the change is approved. Example of the tone:
 
-> This adds a Clear conversation button so people can start a fresh topic without reloading the page. The interesting part is in app.js: clearing also stops any answer that is being read aloud, which was AC2. I kept the conversation state change in conversation.js so it is covered by unit tests. If you check one thing by hand, turn on "Read answers aloud", ask a question and clear while it is speaking.
+> This lets the desk record a part return without closing the loan. The interesting part is in desk.js: the quantity check looks at what is still on loan, not at the original size, which was AC2. I kept the page free of rules, so the message you see comes from the same check the API uses. If you try one thing by hand, return more shares than are left and read the message.

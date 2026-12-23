@@ -1,6 +1,6 @@
 'use strict';
 
-// Kiro UserPromptSubmit hook (.kiro/hooks/qz-human-turn.json). Records approvals and answers from the person's own
+// Claude Code UserPromptSubmit hook (.claude/settings.json). Records approvals and answers from the person's own
 // message, then gives the agent the harness's status for the turn (stdout at exit 0 reaches the agent).
 
 const { readPayload } = require('./payload');

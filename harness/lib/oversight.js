@@ -52,7 +52,7 @@ function owners(run) {
     const gate = i < g1 ? 'G1' : 'G2';
     rows.push({
       step: s.title, doer: s.mode === 'model' ? 'agent' : 'script', by: s.mode === 'model' ? s.agent : 'harness',
-      model: s.mode === 'model' ? report.short(s.model) : '', owner: gates[gate] ? gates[gate].approvedBy : `waits for ${gate === 'G1' ? 'Gate 1' : 'Gate 2'}`,
+      model: s.mode === 'model' ? tokens.ranOn(run, s.id) || report.short(s.model) : '', owner: gates[gate] ? gates[gate].approvedBy : `waits for ${gate === 'G1' ? 'Gate 1' : 'Gate 2'}`,
       state: run.activeStage && run.activeStage.id === s.id ? 'working' : state, at,
     });
     clarify.load(run.runId).items.filter((q) => q.stage === s.id).forEach((q) => rows.push({
@@ -74,7 +74,6 @@ function ownersText(run) {
     '',
     ...(why.length ? ['Why each decision was taken:', ...why.map((r) => `  ${cut(r.step, 52)}: ${r.reason}`), ''] : []),
     `Decisions taken by people so far: ${rows.filter((r) => r.doer === 'person' && r.state === 'done').length}, by ${people.join(', ') || 'nobody yet'}. Agents approved nothing: the guard refuses it.`,
-    ...((c.config('model-routing.json').dispatch || 'inline') === 'inline' ? ["The model shown is the router's choice; in this Kiro version the agent stages run in the open chat, on the chat's model."] : []),
     ...(run.merge && run.pr && run.pr.author === run.merge.mergedBy ? ['One GitHub account opened and merged this pull request (demo setting). With a second account GitHub enforces the split too.'] : []),
   ].join('\n');
 }
@@ -97,7 +96,7 @@ function guardrails(records = c.readJsonl(audit.FILE)) {
   return [
     { name: 'Story screening', does: 'Reads every story for orders aimed at the agent, before any model sees it', seen: `${k.storiesBlocked} blocked, ${k.samples} test sample(s) kept`, limit: 'Pattern rules: known shapes, not every wording', ok: true },
     { name: 'Chat screening', does: 'Flags chat messages that ask the agent to drop its rules', seen: `${k.chatFlagged} flagged`, limit: 'Flags and records; the guard below does the refusing', ok: true },
-    { name: 'Guard on tool calls', does: 'Checks each command, file change and hand-off before it runs', seen: `${k.allowed} allowed, ${k.refused} refused`, limit: "Runs in Kiro's own hook, so the hook must be on", ok: true },
+    { name: 'Guard on tool calls', does: 'Checks each command, file change and hand-off before it runs', seen: `${k.allowed} allowed, ${k.refused} refused`, limit: "Runs as a Claude Code hook, so the project's hooks must be on", ok: true },
     { name: 'Secrets', does: 'Agents cannot open .env files or write keys into code', seen: `${records.filter((r) => r.kind === 'tool.refused' && /SECRET|^SEC-/.test(r.rule || '')).length} refused`, limit: 'Known key formats and file names', ok: true },
     { name: 'Outside network', does: 'Commands and web reads go to approved hosts only', seen: `${records.filter((r) => r.kind === 'tool.refused' && /EGRESS|REMOTE/.test(r.rule || '')).length} refused`, limit: 'Common download tools and web reads', ok: true },
     { name: 'Human gates', does: 'Plan and merge wait for a person typing in the chat', seen: `${k.approvals} approval(s), ${k.answers} answer(s)`, limit: '', ok: true },
@@ -191,7 +190,7 @@ function data() {
       jira: run.jiraStatus || '', branch: run.branch, trace: run.traceId, pr: run.pr ? { number: run.pr.number } : null, release: run.release ? run.release.version : '',
       waiting: q ? `Question ${q.n} is waiting for a person` : next && next.mode === 'human' && !run.activeStage ? `${next.id === 'G1' ? 'Gate 1' : 'Gate 2'} is waiting for a person` : next && next.id === 'release' ? 'Waiting for a person to merge on GitHub' : '',
       stages: run.plan.stages.map((s) => ({ id: s.id, title: s.title, phase: s.phase, mode: s.mode, agent: s.agent || '', state: run.activeStage && run.activeStage.id === s.id ? 'working' : run.stageStatus[s.id] || 'pending' })),
-      owners: owners(run), tokens: { used: t.total.tokens, baseline: t.baseline.tokens },
+      owners: owners(run), tokens: { used: t.total.tokens, output: t.total.output, cost: t.total.cost },
     };
   }
   return d;

@@ -1,6 +1,6 @@
 'use strict';
 
-// Human gates. Only a person passes a gate, by typing APPROVE G1 / APPROVE G2 (or REJECT G1 <why>) in the Kiro chat.
+// Human gates. Only a person passes a gate, by typing APPROVE G1 / APPROVE G2 (or REJECT G1 <why>) in the chat.
 // Each decision is kept with the person's reason (decisions.js): APPROVE G1 because <why>.
 // The UserPromptSubmit hook records it from the person's own message; agents are refused by the guard (QZ-HUMAN-ONLY).
 // Role-based: the connected GitHub account must hold the role the flow names for the gate (roles.js).
@@ -15,6 +15,8 @@ const scm = require('./scm');
 const flows = require('./flows');
 const roles = require('./roles');
 const decisions = require('./decisions');
+const tokens = require('./tokens');
+const seal = require('./seal');
 
 function file(runId) { return path.join(c.runDir(runId), 'gates.json'); }
 function load(runId) { return c.readJson(file(runId), {}); }
@@ -33,7 +35,7 @@ function refuseReason(run, gate, by) {
 
 const example = (gate) => (gate === 'G2' ? 'APPROVE G2 because the tests pass and the review found nothing open' : 'APPROVE G1 because the plan covers every criterion and nothing extra');
 
-async function approve(run, gate, by, via = 'Kiro chat', reason = '') {
+async function approve(run, gate, by, via = 'Claude Code chat', reason = '') {
   // Asked for first and recorded nowhere: the person only needs to send the line again with a reason.
   const ask = refuseReason(run, gate, by) ? null : decisions.problem(reason, example(gate));
   if (ask) return { ok: false, needsReason: true, message: `NOT RECORDED YET, ${gate} is still waiting. ${ask}` };
@@ -66,29 +68,36 @@ async function approve(run, gate, by, via = 'Kiro chat', reason = '') {
   c.handoff(run.runId, gate, { mode: 'human', status: 'approved', by, via, summary: `${gate} approved by ${badge} in ${via}.` });
   const notes = [];
   try { await tracker.comment(run.key, `${label(run, gate)} approved by ${badge} in ${via}.${reason ? ` Reason: ${reason}` : ''} Run ${run.runId}.`); } catch (e) { notes.push(`Jira comment not posted: ${e.message}`); }
-  if (gate === 'G2') notes.push(...(await postApprovalOnPR(run, badge, reason)));
+  if (gate === 'G2') {
+    const s = seal.make(run, badge);
+    notes.push(`Sealed: ${s.count} files at commit ${s.short}, digest ${s.digest.slice(0, 12)}. The release checks that exactly these bytes were merged.`);
+    notes.push(...(await postApprovalOnPR(run, badge, reason, s)));
+  }
   const lines = [`${c.config('display.json').icons !== false ? '🛡️ ' : ''}HUMAN APPROVAL RECORDED: ${gate} approved by ${by} at ${new Date().toLocaleTimeString()} in ${via}.`,
     who.verified ? `Identity and role: GitHub confirms @${who.login}, who holds the ${roleName} role this gate needs.` : `Role needed: ${roleName}. GitHub is not connected, so the account was not verified.`];
   if (reason) lines.push(`Reason kept in the decision log: ${reason}`);
   if (gate === 'G1') lines.push(`Next: ${(nextStage(run) || {}).title}. Run node harness/run.js next.`);
-  if (gate === 'G2') lines.push(`The pull request is approved in Kiro. A person now merges it on GitHub${run.pr ? `: ${run.pr.url}` : ''}. Then run node harness/run.js next (release and close).`);
+  if (gate === 'G2') lines.push(`The pull request is approved and its files are sealed. A person now merges it on GitHub${run.pr ? `: ${run.pr.url}` : ''}. Then run node harness/run.js next (release and close).`);
   return { ok: true, message: [...lines, ...notes].join('\n') };
 }
 
-async function postApprovalOnPR(run, by, reason) {
+async function postApprovalOnPR(run, by, reason, sealed) {
   const notes = [];
   const cfg = scm.gh();
   if (!cfg || !run.pr) return ['No GitHub pull request to comment on.'];
   const R = `results/${run.runId}`;
   const reviewer = (run.plan.stages.find((s) => s.id === 'review') || {});
+  const ran = tokens.ranOn(run, 'review');
   const agentNote = c.readText(`${R}/pr-comment.md`).trim();
   try {
     if (agentNote) {
-      await scm.comment(cfg, run.pr.number, `${agentNote}\n\n<sub>Written by the **${reviewer.agent || 'qz-reviewer'}** agent${reviewer.model && (c.config('model-routing.json').dispatch || 'inline') !== 'inline' ? ` (${reviewer.model.label})` : ''} after reviewing this change against ${run.key}'s acceptance criteria. Posted by the QualiZeal harness when the change was approved in Kiro.</sub>`);
+      await scm.comment(cfg, run.pr.number, `${agentNote}\n\n<sub>Written by the **${reviewer.agent || 'qz-reviewer'}** agent${ran ? ` (${ran})` : ''} after reviewing this change against ${run.key}'s acceptance criteria. Posted by the QualiZeal harness when the change was approved.</sub>`);
     }
     await scm.comment(cfg, run.pr.number, [
-      `**Gate 2 approved in Kiro** by ${by} at ${new Date().toUTCString()}.`,
+      `**Gate 2 approved** by ${by} at ${new Date().toUTCString()}.`,
       ...(reason ? ['', `Reason: ${decisions.md(reason)}`] : []),
+      '',
+      `Approved content: ${sealed.count} files at commit \`${sealed.short}\`, digest \`${sealed.digest.slice(0, 16)}\`. A commit pushed after this approval is not covered by it, and the release will refuse it.`,
       '',
       'This pull request is ready for a person to merge. Agents never push to main, approve or merge: the harness guard blocks it, and the merge is recorded with the name of whoever merges.',
       '',

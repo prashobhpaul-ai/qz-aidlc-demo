@@ -1,35 +1,26 @@
 {
-  "$comment": "Which agent and model runs each stage, by story tier. The router reads this file; `node harness/run.js models apply` writes the model ids into the agents' .kiro/agents/qz-*.md files. Use model ids your Kiro offers (Kiro model picker).",
-  "dispatch": "inline",
-  "dispatchNote": "inline: the conductor carries out each agent stage in the chat, under the assigned agent's instructions and the guard's write scope. The router's model is recorded but the stage runs on the chat's model. Kiro IDE 1.0.x could not hand work to custom sub-agents (kirodotdev/Kiro issues #11333, #11150). On Kiro IDE 1.1.70 or later, try \"subagent\" on a test story before you rely on it.",
+  "$comment": "Which agent and model runs each stage, by story size. The router (a script) reads this; the harness tells Claude Code which sub-agent to start and on which model, and the guard refuses any other. small, medium and large are Claude Code's own model names, so they follow the newest model of each size. What really ran is read back from Claude Code's records and shown in the token report.",
   "sizes": {
     "small": {
-      "model": "claude-haiku-4.5",
-      "label": "Claude Haiku 4.5",
-      "priceIn": 1,
-      "priceOut": 5
+      "model": "haiku",
+      "label": "Claude Haiku"
     },
     "medium": {
-      "model": "claude-sonnet-4.6",
-      "label": "Claude Sonnet 4.6",
-      "priceIn": 3,
-      "priceOut": 15
+      "model": "sonnet",
+      "label": "Claude Sonnet"
     },
     "large": {
-      "model": "claude-opus-4.8",
-      "label": "Claude Opus 4.8",
-      "priceIn": 5,
-      "priceOut": 25
+      "model": "opus",
+      "label": "Claude Opus"
     }
   },
-  "priceSource": "Relative price index: public API list prices in USD per million input / output tokens, used only to compare routes. Kiro bills in credits; record the credits Kiro shows with `node harness/run.js credits <stage> <n>`.",
   "agents": {
-    "qz-analyst": "small",
+    "qz-analyst": "medium",
     "qz-architect": "large",
     "qz-developer": "medium",
     "qz-developer-pro": "large",
-    "qz-automation": "small",
-    "qz-reviewer": "small"
+    "qz-automation": "medium",
+    "qz-reviewer": "large"
   },
   "routing": {
     "analyst": {
@@ -49,18 +40,18 @@
     "automation": {
       "S": "qz-automation",
       "M": "qz-automation",
-      "L": "qz-developer"
+      "L": "qz-automation"
     },
     "reviewer": {
       "S": "qz-reviewer",
       "M": "qz-reviewer",
-      "L": "qz-architect"
+      "L": "qz-reviewer"
     }
   },
   "tiers": {
     "S": {
       "maxScore": 4,
-      "meaning": "Small change in one area. Smallest models, optional design stages skipped."
+      "meaning": "Small change in one area. The design stage is skipped."
     },
     "M": {
       "maxScore": 9,
@@ -68,13 +59,8 @@
     },
     "L": {
       "maxScore": 999,
-      "meaning": "Cross-cutting, risky or regulated. Largest models, every design stage."
+      "meaning": "Cross-cutting, risky or regulated. The largest model designs and builds."
     }
   },
-  "baseline": {
-    "size": "large",
-    "meaning": "The same run if every stage, including the scripted ones and the AWS stages the plan skipped, ran on the largest model with the whole repository as context."
-  },
-  "retryBudget": 2,
-  "charsPerToken": 3.8
+  "retryBudget": 2
 }

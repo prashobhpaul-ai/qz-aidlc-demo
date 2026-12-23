@@ -1,0 +1,13 @@
+{
+  "$comment": "Sample data. Every fund, broker, security, price and rate is invented.",
+  "deskTime": "2026-12-31T10:30",
+  "recallCutOff": "15:00",
+  "loans": [
+    { "id": "L-1042", "ticker": "ORCS", "security": "Orcastone Energy", "lender": "Harbour Pension Fund", "borrower": "Northgate Securities", "quantity": 50000, "price": 62.4, "rateBps": 45, "start": "2026-12-02" },
+    { "id": "L-1045", "ticker": "FNLY", "security": "Fenley Robotics", "lender": "Alder Index Fund", "borrower": "Castellan Prime", "quantity": 12000, "price": 184.15, "rateBps": 210, "start": "2026-12-07" },
+    { "id": "L-1048", "ticker": "TARN", "security": "Tarnwater Foods", "lender": "Harbour Pension Fund", "borrower": "Castellan Prime", "quantity": 86000, "price": 21.75, "rateBps": 30, "start": "2026-12-09" },
+    { "id": "L-1051", "ticker": "QUIL", "security": "Quillfeather Media", "lender": "Meridian Teachers Trust", "borrower": "Northgate Securities", "quantity": 7500, "price": 98.2, "rateBps": 640, "start": "2026-12-14" },
+    { "id": "L-1053", "ticker": "BRSK", "security": "Briskwell Logistics", "lender": "Alder Index Fund", "borrower": "Pellworth Trading", "quantity": 33000, "price": 45.05, "rateBps": 55, "start": "2026-12-16" },
+    { "id": "L-1057", "ticker": "LMGL", "security": "Luminary Glass", "lender": "Meridian Teachers Trust", "borrower": "Pellworth Trading", "quantity": 18500, "price": 73.9, "rateBps": 85, "start": "2026-12-21" }
+  ]
+}

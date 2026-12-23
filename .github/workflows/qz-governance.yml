@@ -1,29 +1,41 @@
 name: QZ governance
 
-# Runs on every pull request into main. The same rules the harness applies in Kiro, re-checked on GitHub:
-# tests, secrets and code policy on the change, the pull-request contract, and framework integrity.
+# The rules the harness applies in Claude Code, checked again on GitHub. Tests run on every push and pull request; the
+# change's policy, the pull request's text and the framework's integrity are checked on pull requests.
 
 on:
+  push:
+    branches: [main, claude-code]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   tests:
-    name: Unit and API tests
-    runs-on: ubuntu-latest
+    name: Tests on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test "apps/qz-assistant/tests/unit/*.test.*" "apps/qz-assistant/tests/api/*.test.js"
-      - run: node --test "harness/tests/*.test.js"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run test:harness
+      - run: npm run test:e2e
+        env:
+          QZ_E2E_CHANNEL: ${{ matrix.os == 'windows-latest' && 'msedge' || 'chrome' }}
+      - run: node harness/run.js redteam
+      - run: node harness/run.js integrity check
 
   governance:
-    name: Policy, PR contract and integrity
+    name: Policy, pull request text and integrity
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'feature/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +47,5 @@ jobs:
       - name: Governance checks
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node harness/ci.js

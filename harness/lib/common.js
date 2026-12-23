@@ -14,6 +14,8 @@ const RESULTS = path.join(ROOT, 'results');
 const GOV = path.join(ROOT, 'governance');
 const STATE_FILE = path.join(OBS, 'state.json');
 const HARNESS_ID = 'qualizeal-harness';
+// The application the stories change. Everything else in this repository is the harness around it.
+const APP = 'apps/lending-desk';
 const BOT = { name: 'qualizeal-harness', email: 'harness@qualizeal.local' };
 
 const now = () => new Date().toISOString();
@@ -139,7 +141,7 @@ function table(rows, headers) {
 const fmtInt = (n) => Math.round(n || 0).toLocaleString('en-US');
 
 module.exports = {
-  ROOT, OBS, RESULTS, GOV, STATE_FILE, HARNESS_ID, BOT,
+  APP, ROOT, OBS, RESULTS, GOV, STATE_FILE, HARNESS_ID, BOT,
   now, sha256, rel, abs, ensureDir, readText, writeText, readJson, writeJson, appendJsonl, readJsonl, exists, withLock,
   run, git, whoAmI, loadEnvFile, config,
   runDir, resultsDir, state, setState, loadRun, saveRun, activeRun, event, handoff, handoffs,

@@ -61,7 +61,7 @@ function enqueue(runId, stage, agent, list) {
   });
 }
 
-// The question card the person sees in the Kiro chat: one question, options laid out like radio buttons, and an
+// The question card the person sees in the chat: one question, options laid out like radio buttons, and an
 // "Other" line for their own words. Plain text, so it looks the same wherever the conductor shows it.
 function render(q, total) {
   const icons = c.config('display.json').icons !== false;

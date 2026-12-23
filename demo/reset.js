@@ -21,7 +21,7 @@ function keepChanges() {
   const out = scm.git(['status', '--porcelain', '-uall']).out.split('\n').filter(Boolean);
   // Each line is "XY path"; the first line can arrive with its leading space trimmed, so strip the status by pattern.
   const files = out.map((l) => l.replace(/^[ MADRCUT?!]{1,2}\s+/, '').replace(/^"|"$/g, '')).map((p) => (p.includes(' -> ') ? p.split(' -> ')[1] : p))
-    .filter((p) => !p.startsWith('apps/qz-assistant/') && !p.startsWith('results/') && !p.startsWith('observability/'));
+    .filter((p) => !p.startsWith(`${c.APP}/`) && !p.startsWith('results/') && !p.startsWith('observability/'));
   const saved = [];
   for (const p of files) { try { if (fs.statSync(c.abs(p)).isFile()) saved.push({ p, data: fs.readFileSync(c.abs(p)) }); } catch { /* deleted */ } }
   return saved;
@@ -53,7 +53,7 @@ function restore(saved) {
     scm.git(['checkout', '-f', 'main']);
     if (!merged && run.baseSha) { scm.git(['reset', '--hard', run.baseSha]); lines.push(`Local main back at ${run.baseSha.slice(0, 7)}.`); }
     if (run.branch) { scm.git(['branch', '-D', run.branch]); lines.push(`Deleted local branch ${run.branch}.`); }
-    scm.git(['clean', '-fdq', '--', 'apps/qz-assistant']);
+    scm.git(['clean', '-fdq', '--', c.APP]);
     const arch = c.ensureDir(path.join(c.OBS, 'archive'));
     try { fs.renameSync(c.runDir(run.runId), path.join(arch, run.runId)); } catch { /* already moved */ }
     // A merged run's results were committed with it and are on main now; only an unmerged run's results are removed.

@@ -1,4 +1,7 @@
 {
-  "$comment": "Client plugins that are switched on. Each one is a folder in plugins/ whose plugin.json has an \"overlay\": agents to route work to, extra code rules, and extra sections the review must contain. Remove a name here and the setup is back to the standard one.",
-  "enabled": ["qz-client-accessibility"]
+  "$comment": "Client plugins that are switched on. Each one is a folder in plugins/ whose plugin.json has an \"overlay\": extra code rules, extra sections the review must contain, extra lines for the briefs, or an agent of the client's own. Remove a name here and the setup is back to the standard one.",
+  "enabled": [
+    "qz-client-markets",
+    "qz-client-accessibility"
+  ]
 }

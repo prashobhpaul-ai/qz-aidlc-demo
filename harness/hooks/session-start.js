@@ -1,6 +1,6 @@
 'use strict';
 
-// Kiro SessionStart hook (.kiro/hooks/qz-session-start.json): gives a new chat the harness rules and where the run is.
+// Claude Code SessionStart hook (.claude/settings.json): gives a new chat the harness rules and where the run is.
 
 const { readPayload } = require('./payload');
 

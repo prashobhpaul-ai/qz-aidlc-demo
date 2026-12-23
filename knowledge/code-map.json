@@ -1,10 +1,62 @@
 {
-  "$comment": "The knowledge plane's map of the code: which files make up each area, and the words that point at it. The router uses it to size a story; briefs use it to hand an agent only the files its story touches. Built once, no model per story.",
+  "$comment": "The map of the code: which files make up each area, and the words that point at it. The router uses it to size a story; briefs use it to hand an agent only the files its story touches.",
   "modules": [
-    { "id": "chat-ui", "keywords": ["conversation", "chat", "message", "clear", "button", "welcome"], "files": ["apps/qz-assistant/public/conversation.js", "apps/qz-assistant/public/app.js", "apps/qz-assistant/public/index.html"] },
-    { "id": "voice", "keywords": ["speech", "aloud", "voice", "speak", "microphone", "mic"], "files": ["apps/qz-assistant/public/voice.js"] },
-    { "id": "retrieval", "keywords": ["search", "knowledge base", "retrieval", "ranking", "relevant", "sources"], "files": ["apps/qz-assistant/src/knowledge.js"] },
-    { "id": "api", "keywords": ["api", "endpoint", "server", "request"], "files": ["apps/qz-assistant/server.js"] },
-    { "id": "styling", "keywords": ["style", "colour", "color", "layout", "theme"], "files": ["apps/qz-assistant/public/styles.css"] }
+    {
+      "id": "desk-rules",
+      "keywords": [
+        "loan",
+        "shares",
+        "return",
+        "recall",
+        "borrower",
+        "lender",
+        "activity"
+      ],
+      "files": [
+        "apps/lending-desk/src/desk.js"
+      ]
+    },
+    {
+      "id": "calendar",
+      "keywords": [
+        "due",
+        "holiday",
+        "business day",
+        "settle",
+        "cut-off"
+      ],
+      "files": [
+        "apps/lending-desk/src/calendar.js",
+        "apps/lending-desk/data/loans.json"
+      ]
+    },
+    {
+      "id": "api",
+      "keywords": [
+        "loan",
+        "api",
+        "request"
+      ],
+      "files": [
+        "apps/lending-desk/server.js"
+      ]
+    },
+    {
+      "id": "page",
+      "keywords": [
+        "loan",
+        "shows",
+        "see",
+        "button",
+        "search",
+        "list"
+      ],
+      "files": [
+        "apps/lending-desk/public/app.js",
+        "apps/lending-desk/public/index.html",
+        "apps/lending-desk/public/format.js",
+        "apps/lending-desk/public/styles.css"
+      ]
+    }
   ]
 }

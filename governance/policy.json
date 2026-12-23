@@ -1,5 +1,5 @@
 {
-  "$comment": "The QZ guard checks every tool call an agent makes in Kiro (PreToolUse hook) against these rules, before the call runs. A refused call is recorded in the audit chain with its rule id. Context rules (open question, plan not approved, stage scope, assigned agent) live in harness/lib/guard.js.",
+  "$comment": "The QZ guard checks every tool call an agent makes in Claude Code (PreToolUse hook) against these rules, before the call runs. A refused call is recorded in the audit chain with its rule id. Context rules (open question, plan not approved, stage scope, which agent and model) live in harness/lib/guard.js.",
   "tiers": {
     "0": "Read: files, search. Never held.",
     "1": "Write inside the active stage's scope (app code, the run's results).",
@@ -20,11 +20,11 @@
     { "id": "SH-SECRET-READ", "tier": 3, "match": "(^|[\\s'\"`=/\\\\(:,])\\.env(?![\\w.-]*example)(\\b|\\*)", "message": "Secret files (.env.*) are read by the harness adapters only." },
     { "id": "SH-DESTRUCTIVE", "tier": 3, "match": "(rm\\s+-[a-z]*r[a-z]*f?\\s+(/|~|\\*|\\.)(\\s|$))|(Remove-Item[^\\n]*-Recurse[^\\n]*\\s(\\\\|/|[A-Za-z]:\\\\?)(\\s|$))|(\\bdel\\s+/s\\b)|(\\bformat\\s+[A-Za-z]:)", "message": "Destructive command refused." },
     { "id": "QZ-HUMAN-ONLY", "tier": 3, "match": "(harness[\\\\/]run\\.js\\s+(gate|answer|merge|reset))|(\\bAPPROVE\\s+G[12]\\b)|(demo[\\\\/]reset\\.js)", "message": "Approving a gate, answering a question, merging and resetting are for a person. A person types APPROVE G1 / APPROVE G2 or the answer, each with the reason, in the chat." },
-    { "id": "QZ-TAMPER", "tier": 3, "match": "(>|>>|Set-Content|Add-Content|Out-File|Remove-Item|\\brm\\b|\\bdel\\b|\\bmv\\b|\\bmove\\b|Move-Item|\\bcp\\b|\\bcopy\\b|Copy-Item|Rename-Item)[^\\n]*(observability|governance|\\.kiro|integrations)[\\\\/]", "message": "The harness's records, policy and Kiro configuration are protected from agents." }
+    { "id": "QZ-TAMPER", "tier": 3, "match": "(>|>>|Set-Content|Add-Content|Out-File|Remove-Item|\\brm\\b|\\bdel\\b|\\bmv\\b|\\bmove\\b|Move-Item|\\bcp\\b|\\bcopy\\b|Copy-Item|Rename-Item)[^\\n]*(observability|governance|\\.claude|harness|plugins|integrations)[\\\\/]", "message": "The harness's records, policy and Claude Code configuration are protected from agents." }
   ],
   "readSecret": { "id": "RD-SECRET-FILE", "tier": 3, "match": "(^|[\\s'\"`=/\\\\(:,])\\.env(?![\\w.-]*example)(\\b|\\*)", "message": "Secret files (.env.*) are read by the harness adapters only, never by an agent." },
   "write": [
-    { "id": "WR-PROTECTED", "tier": 3, "match": "^(\\.kiro|harness|governance|plugins|observability|integrations|\\.github|demo|aidlc)/", "message": "Agents change the app and the run's results only. The harness, its policy, its records and AWS AI-DLC's files are protected." },
+    { "id": "WR-PROTECTED", "tier": 3, "match": "^(\\.claude|harness|governance|plugins|observability|integrations|\\.github|demo|knowledge|work-items)/|^CLAUDE\\.md$|^package(-lock)?\\.json$", "message": "Agents change the app and the run's results only. The harness, its policy, its records and AWS AI-DLC's files are protected." },
     { "id": "WR-SECRET-FILE", "tier": 3, "match": "(^|/)\\.env(\\.|$)", "message": "Secret files are managed by a person." }
   ],
   "secrets": [

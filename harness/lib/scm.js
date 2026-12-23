@@ -22,7 +22,7 @@ function gh() {
     api: (e.QZ_GITHUB_API || 'https://api.github.com').replace(/\/$/, ''),
     gitBase: (e.QZ_GITHUB_GIT || 'https://github.com').replace(/\/$/, ''),
     // One GitHub account for the demo: the harness opens the PR with it and the person merges with it. The human
-    // decision is still Gate 2 in Kiro; the release records that GitHub-level separation was not available.
+    // decision is still Gate 2; the release records that GitHub-level separation was not available.
     // Default for the demo: one account. Set QZ_GITHUB_SINGLE_ACCOUNT=false when a separate reviewer account merges.
     singleAccount: !/^(0|false|no)$/i.test(e.QZ_GITHUB_SINGLE_ACCOUNT || 'true'),
   };
@@ -187,7 +187,7 @@ async function ensureRepo(cfg) {
   const me = await api(cfg, 'GET', '/user');
   if (!me.ok) c.fail(`The token in .env.github is not accepted (${why(me)}). ${TOKEN_HELP}`);
   const name = cfg.repo.split('/')[1];
-  const body = { name, private: true, auto_init: false, has_wiki: false, description: 'QualiZeal AI-DLC demo: AWS AI-DLC run through a governed harness in Kiro' };
+  const body = { name, private: true, auto_init: false, has_wiki: false, description: 'QualiZeal AI-DLC on Claude Code: one Jira story to a merged pull request, with agents, gates and a guard' };
   const made = me.data.login.toLowerCase() === cfg.owner.toLowerCase()
     ? await api(cfg, 'POST', '/user/repos', body)
     : await api(cfg, 'POST', `/orgs/${cfg.owner}/repos`, body);
@@ -237,7 +237,7 @@ async function doctor() {
   const br = await api(cfg, 'GET', `/repos/${cfg.repo}/branches/main`);
   if (!br.ok) row('FAIL', 'main on GitHub', br.status === 404 ? 'not there yet: type PREP DEMO (it publishes main)' : why(br));
   else {
-    if (cfg.singleAccount) row('ok', 'merge account', 'single account: the person merges with the same account that opens the PR; Gate 2 in Kiro is the human approval');
+    if (cfg.singleAccount) row('ok', 'merge account', 'single account: the person merges with the same account that opens the PR; Gate 2 is the human approval');
     else row(br.data.protected ? 'ok' : 'warn', 'main protected', br.data.protected ? 'yes: GitHub blocks direct pushes and unreviewed merges' : 'no: add a branch rule (pull request + 1 approval) so the PR shows "Review required"');
     const local = git(['rev-parse', 'main']);
     row(local.ok && local.out === br.data.commit.sha ? 'ok' : 'FAIL', 'local main = GitHub main', local.ok && local.out === br.data.commit.sha ? local.out.slice(0, 7) : `local ${local.ok ? local.out.slice(0, 7) : '(none)'} vs GitHub ${br.data.commit.sha.slice(0, 7)}: type PREP DEMO`);

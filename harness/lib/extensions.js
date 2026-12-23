@@ -2,7 +2,7 @@
 
 // Client plugins. A plugin in plugins/ that is listed in governance/plugins.json can add to the standard setup through its
 // "overlay", without touching the engine:
-//   agents + routing   a client's own agent takes a role (its file lives in .kiro/agents/)
+//   agents + routing   a client's own agent takes a role (its file lives in .claude/agents/)
 //   codePolicy         extra rules for the lines a change adds
 //   reviewSections     headings the review notes must have
 //   briefs             a line added to the brief of a stage

@@ -1,5 +1,5 @@
 {
-  "$comment": "How harness output looks in the Kiro chat. Set icons to false if emoji show up as boxes on your screen; the text stays the same.",
+  "$comment": "How harness output looks in the chat. Set icons to false if emoji show up as boxes on your screen; the text stays the same. approvalNote is added to every approval, for example \"demo recording\".",
   "icons": true,
-  "approvalNote": "demo recording"
+  "approvalNote": ""
 }

@@ -53,13 +53,3 @@ test('answers: a letter with a reason, own words with a reason, and no reason', 
 test('a reason is safe to post on GitHub', () => {
   assert.equal(d.md('see <img src=x> | ask @team\nnow'), 'see &lt;img src=x> \\| ask @<!-- -->team now');
 });
-
-test('the buttons carry a reason the harness accepts and the screening lets through', () => {
-  const dir = path.join(c.ROOT, '.kiro', 'hooks');
-  const prompts = fs.readdirSync(dir).filter((f) => /^qz-(08|09|10)-.*\.kiro\.hook$/.test(f)).map((f) => c.readJson(path.join(dir, f)).then.prompt);
-  assert.equal(prompts.length, 3);
-  for (const p of prompts) {
-    assert.equal(d.problem(d.reasonIn(p.replace(/^(approve g[12]|a)/i, '')), 'x'), null, p);
-    assert.equal(screen.scan(p, 'chat').length, 0, p);
-  }
-});

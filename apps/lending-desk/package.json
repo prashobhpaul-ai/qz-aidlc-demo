@@ -1,0 +1,6 @@
+{
+  "name": "lending-desk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sample securities lending desk. Every name, security and number is made up."
+}

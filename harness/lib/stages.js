@@ -36,7 +36,7 @@ const STAGES = [
   { id: 'compliance', phase: 'Construction', mode: 'command', title: 'Compliance and pull request', aws: ['ci-pipeline'],
     purpose: 'Prove compliance by code, commit the work, push the feature branch and open the pull request on GitHub. Jira moves to In Review.' },
   { id: 'G2', phase: 'Construction', mode: 'human', gate: 'G2', title: 'Gate 2: merge approval', aws: ['approval-handoff'],
-    purpose: 'A person approves in Kiro. The harness posts the agent\'s summary and the approval on the pull request. A person merges on GitHub.' },
+    purpose: 'A person approves in the chat. The harness seals exactly what was approved and posts the agent\'s summary and the approval on the pull request. A person merges on GitHub.' },
   { id: 'release', phase: 'Release', mode: 'command', title: 'Release and close', aws: ['deployment-pipeline'],
     purpose: 'After a person merged on GitHub: tag the release, close the Jira story, post the run summary with tokens on the pull request.' },
 ];
@@ -52,7 +52,7 @@ function planFor(tier, flow = flows.get()) {
 const forRun = (run, id) => { const s = byId(id); return s && flows.dress(s, flows.of(run)); };
 
 // ---------- reading AWS AI-DLC's own stage files ----------
-const AWS_DIR = path.join(c.ROOT, '.kiro', 'aidlc-common', 'stages');
+const AWS_DIR = path.join(c.ROOT, '.claude', 'aidlc-common', 'stages');
 const AWS_PHASE_DIRS = ['initialization', 'ideation', 'inception', 'construction', 'operation'];
 
 function awsStage(slug) {

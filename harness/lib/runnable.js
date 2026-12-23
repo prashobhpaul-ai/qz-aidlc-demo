@@ -10,7 +10,7 @@ const path = require('node:path');
 const c = require('./common');
 const authorship = require('./authorship');
 
-const APP = 'apps/qz-assistant';
+const { APP } = c;
 const TIMEOUT = 60000;
 const firstError = (r) => ((`${r.err}\n${r.out}`.split('\n').find((l) => /error|cannot|unexpected/i.test(l)) || `stopped with code ${r.code}`).trim()).slice(0, 200);
 

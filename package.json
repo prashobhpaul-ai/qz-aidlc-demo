@@ -1,19 +1,19 @@
 {
-  "name": "qz-aidlc-demo",
+  "name": "qz-aidlc-claude",
   "version": "1.0.0",
   "private": true,
-  "description": "QualiZeal AI-DLC: AWS AI-DLC Inception and Construction, run through a governed harness with custom agents, hooks and plugins in Kiro.",
+  "description": "QualiZeal AI-DLC: AWS AI-DLC Inception and Construction, run through a governed harness with custom agents, hooks and plugins in Claude Code.",
   "scripts": {
     "preflight": "node harness/run.js preflight",
     "tour": "node harness/run.js tour",
-    "test": "node --test \"apps/qz-assistant/tests/unit/*.test.*\" \"apps/qz-assistant/tests/api/*.test.js\"",
+    "test": "node --test \"apps/lending-desk/tests/unit/*.test.*\" \"apps/lending-desk/tests/api/*.test.js\"",
     "test:harness": "node --test \"harness/tests/*.test.js\"",
-    "test:e2e": "node node_modules/@playwright/test/cli.js test --config apps/qz-assistant/playwright.config.js"
+    "test:e2e": "node node_modules/@playwright/test/cli.js test --config apps/lending-desk/playwright.config.js"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }

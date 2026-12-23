@@ -1,9 +1,8 @@
 {
   "$comment": "Local stand-in for Jira, used when .env.jira is absent. Same interface as Jira Cloud (harness/lib/tracker.js).",
-  "project": { "key": "AID", "name": "AI-DLC demo" },
-  "issues": [
-    { "key": "AID-4", "summary": "Company assistant with voice", "status": "Done", "reporter": "Delivery manager", "description": "", "comments": [], "links": [], "history": [] },
-    { "key": "AID-5", "summary": "Clear the conversation", "status": "To Do", "reporter": "Delivery manager", "description": "", "comments": [], "links": [], "history": [] },
-    { "key": "AID-6", "summary": "Make search better", "status": "To Do", "reporter": "Delivery manager", "description": "", "comments": [], "links": [], "history": [] }
-  ]
+  "project": {
+    "key": "AID",
+    "name": "AI-DLC demo"
+  },
+  "issues": []
 }

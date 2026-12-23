@@ -1,9 +1,8 @@
 'use strict';
 
 // Framework integrity: a manifest of hashes for AWS AI-DLC's vendored files and for the QualiZeal harness, its policy,
-// hooks, agents and plugins. Compliance fails if any of them changed. The few lines the harness itself is allowed to
-// switch (a hook's "enabled", a steering file's "inclusion", an agent's "model") are left out of the hash, and so is
-// the reason on an approval or answer button, which each person writes in their own words.
+// hooks, agents, commands and plugins. Compliance fails if any of them changed. Line endings are left out of the hash, so
+// Git for Windows does not look like a change.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,23 +23,17 @@ function list(dir, filter) {
   return out.sort();
 }
 
-function normalized(file) {
-  let s = c.readText(file).replace(/\r\n/g, '\n');
-  if (/\.kiro\/hooks\/.*\.json$/.test(file)) { try { const j = JSON.parse(s); (j.hooks || []).forEach((h) => delete h.enabled); s = JSON.stringify(j); } catch { /* keep text */ } }
-  if (/\.kiro\/hooks\/qz-.*\.kiro\.hook$/.test(file)) { try { const j = JSON.parse(s); j.then.prompt = j.then.prompt.replace(/^(approve g[12]|[a-d])\s+because\b[\s\S]*$/i, '$1'); s = JSON.stringify(j); } catch { /* keep text */ } }
-  if (/\.kiro\/steering\//.test(file)) s = s.replace(/^inclusion:\s*\w+\s*$/m, 'inclusion: *');
-  if (/\.kiro\/agents\/qz-.*\.md$/.test(file)) s = s.replace(/^model:.*$/m, 'model: *');
-  return s;
-}
+const normalized = (file) => c.readText(file).replace(/\r\n/g, '\n');
 
 function sets() {
   return {
-    aws: list('.kiro', (f) => !/\/qz-/.test(f) && !f.endsWith('aidlc-active-memory.md') && !f.includes('/settings/')),
+    aws: [...list('.claude/aidlc-common', () => true), ...list('.claude/tools', () => true)],
     qz: [
-      ...list('.kiro', (f) => /\/qz-/.test(f)),
+      ...list('.claude/agents', () => true), ...list('.claude/skills', () => true),
       ...list('harness', (f) => /\.(js|html)$/.test(f)),
       ...list('plugins', () => true),
-      'governance/policy.json', 'governance/definition-of-ready.json', 'governance/redteam.json', 'governance/roles.json', 'governance/flows.json', 'governance/plugins.json', 'governance/languages.json',
+      '.claude/settings.json', 'CLAUDE.md',
+      ...['policy', 'definition-of-ready', 'redteam', 'roles', 'flows', 'plugins', 'languages', 'model-routing', 'model-prices'].map((f) => `governance/${f}.json`),
     ].filter((f) => c.exists(f)),
   };
 }

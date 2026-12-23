@@ -5,7 +5,7 @@
 
 const path = require('node:path');
 
-const APP = path.resolve(__dirname, '..', '..', 'apps', 'qz-assistant');
+const APP = path.resolve(__dirname, '..', '..', require('./common').APP);
 
 (async () => {
   const errors = [];

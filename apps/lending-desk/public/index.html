@@ -1,0 +1,62 @@
+<!-- Owner: Prashobh using Qz-AIDLC | Timestamp: 2026-12-24 01:31:33 +05:30 -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lending desk</title>
+  <link rel="icon" type="image/png" href="/qualizeal-mark.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top">
+    <img class="brand" src="/qualizeal-logo.png" alt="QualiZeal">
+    <h1>Lending desk</h1>
+    <p class="sample">Sample data</p>
+    <p class="now">Desk time <strong id="desk-time"></strong></p>
+  </header>
+
+  <main>
+    <dl class="summary" aria-label="Desk summary">
+      <div><dt>Value on loan</dt><dd id="sum-value"></dd></div>
+      <div><dt>Open loans</dt><dd id="sum-loans"></dd></div>
+      <div><dt>Fees per day</dt><dd id="sum-fee"></dd></div>
+    </dl>
+
+    <div class="desk">
+      <section class="loans" aria-labelledby="loans-title">
+        <div class="bar">
+          <h2 id="loans-title">Loans</h2>
+          <label class="search">Find a loan <input id="search" type="search" autocomplete="off"></label>
+        </div>
+        <table>
+          <thead>
+            <tr><th scope="col">Loan</th><th scope="col">Security</th><th scope="col">Lender</th><th scope="col">Borrower</th><th scope="col" class="num">On loan</th><th scope="col" class="num">Fee</th><th scope="col">Status</th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p id="none" class="none" hidden>No loan matches your search.</p>
+      </section>
+
+      <section class="detail" aria-labelledby="loan-title">
+        <h2 id="loan-title"></h2>
+        <p id="loan-parties" class="parties"></p>
+        <p class="big"><strong id="loan-quantity"></strong> <span id="loan-of"></span></p>
+
+        <form id="return-form" class="action" novalidate>
+          <label for="return-quantity">Shares returned</label>
+          <div class="row">
+            <input id="return-quantity" inputmode="numeric" autocomplete="off" aria-describedby="return-error">
+            <button type="submit">Record return</button>
+          </div>
+          <p id="return-error" class="error" role="alert"></p>
+        </form>
+
+        <h3>Activity</h3>
+        <ol id="activity" class="activity" aria-live="polite"></ol>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

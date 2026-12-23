@@ -1,7 +1,9 @@
-# Product context: QualiZeal Assistant
+# Product context: Lending desk
 
-- Who uses it: QualiZeal employees, on a laptop browser, often while on a call.
-- What it does: answers questions from company documents (apps/qz-assistant/knowledge), typed or spoken, and can read answers aloud.
-- What it never does: call an external service, need an API key, or keep conversations on the server.
-- Structure: server.js (HTTP and /api/ask), src/knowledge.js (local retrieval), public/ (the page: conversation.js holds the state with no DOM, app.js wires the page, voice.js wraps the browser's speech).
-- Accessibility: every control has a visible label or an aria-label; buttons that cannot be used are disabled, not hidden.
+- Who uses it: people on a securities lending desk, on a wide screen, many times a day.
+- What it does: shows every loan, finds one by any name on it, records shares that come back, and keeps an activity log per loan.
+- Words: the **lender** owns the shares and lends them. The **borrower** has them for now. A **return** is the borrower giving shares back. A **recall** is the lender asking for them back, often because the lender sold them. **On loan** is the original quantity minus what was returned.
+- Days: the market settles one business day after a trade. Weekends and market holidays in src/calendar.js do not count.
+- Time: the desk has its own clock (deskTime in data/loans.json). It stands still, so the sample looks the same every day. The page can ask for another moment with ?at=2026-12-31T15:30.
+- Structure: src/desk.js (the rules), src/calendar.js (business days), server.js (the API), public/ (the page).
+- Never: an outside service, a real client name, a real security.

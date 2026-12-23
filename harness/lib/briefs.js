@@ -12,7 +12,7 @@ const clarify = require('./clarify');
 const extensions = require('./extensions');
 const flows = require('./flows');
 
-const APP = 'apps/qz-assistant';
+const { APP } = c;
 
 function walk(dir, filter = () => true, out = []) {
   const d = c.abs(dir);
@@ -24,12 +24,6 @@ function walk(dir, filter = () => true, out = []) {
     if (st.isDirectory()) walk(p, filter, out); else if (filter(p)) out.push(c.rel(p));
   }
   return out;
-}
-
-function steeringFiles() {
-  const dir = path.join(c.ROOT, '.kiro', 'steering');
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((n) => n.endsWith('.md')).map((n) => path.join(dir, n)).filter((p) => /^---[\s\S]*?inclusion:\s*always[\s\S]*?---/m.test(c.readText(p).slice(0, 400))).map(c.rel);
 }
 
 function areaFiles(run) {
@@ -57,7 +51,7 @@ function questionRules(run, stageId) {
         `If the story or the requirements leave a behaviour open, or two readings are possible, do not pick one yourself. ${left} question(s) left for this run (max ${clarify.MAX}).`,
         `1. Write the questions to \`${qfile}\` as a JSON list: \`[{"question": "...", "options": ["...", "...", "..."], "why": "one line"}]\`. 2 to 4 options each, short and distinct, the one you recommend first. Fewer, better questions.`,
         `2. Run: \`node harness/run.js ask ${qfile}\``,
-        (c.config('model-routing.json').dispatch || 'inline') === 'inline' ? '3. Show the person the question it prints, exactly as printed, and stop. The harness holds every change until they answer, then hands you this stage again with the answers.' : '3. Stop at once and reply exactly: QUESTIONS PENDING. The harness puts the questions to the person one at a time and holds every change until they answer, then hands you this stage again with the answers.',
+        '3. Stop at once and reply exactly: QUESTIONS PENDING. The harness puts the questions to the person one at a time and holds every change until they answer, then hands you this stage again with the answers.',
       ].join('\n')
       : `The ${clarify.MAX}-question limit for this run is reached. Write what is still unknown under "Open questions" with an owner; the person decides at the gate.`,
   ].join('\n');
@@ -110,12 +104,12 @@ function build(run, stageId, active, extra = {}) {
       answersBlock(run),
       questionRules(run, 'requirements'),
     ];
-    full = [wi, ...knowledge, ...app, '.kiro/aidlc-common/stages/inception/requirements-analysis.md', '.kiro/aidlc-common/stages/inception/user-stories.md'];
+    full = [wi, ...knowledge, ...app, '.claude/aidlc-common/stages/inception/requirements-analysis.md', '.claude/aidlc-common/stages/inception/user-stories.md'];
   } else if (stageId === 'design') {
     read = [`${R}/requirements.md`, 'knowledge/coding-conventions.md', ...areaFiles(run)];
     write = [`${R}/design.md`];
     body = ['## Write', `\`${R}/design.md\`: data, rules and interfaces the change needs, and which files change. Short.`, answersBlock(run), questionRules(run, 'design')];
-    full = [...knowledge, ...app, '.kiro/aidlc-common/stages/construction/functional-design.md'];
+    full = [...knowledge, ...app, '.claude/aidlc-common/stages/construction/functional-design.md'];
   } else if (stageId === 'build') {
     read = [`${R}/requirements.md`, `${R}/test-cases.md`, 'knowledge/coding-conventions.md', ...areaFiles(run)];
     if (c.exists(`${R}/design.md`)) read.push(`${R}/design.md`);
@@ -123,16 +117,16 @@ function build(run, stageId, active, extra = {}) {
     const failures = extra.failures ? ['## The checks failed last time: fix exactly these', ...extra.failures.map((f) => `- ${f}`)].join('\n') : '';
     body = [
       '## Write',
-      `The change in ${APP} (only under: ${write.join(', ')}), and unit tests for any logic you add in ${APP}/tests/unit/ (node:test, files ending .test.mjs). Name the acceptance criterion a test covers in its title, for example "AC3: ...".`,
-      'Keep to the existing structure: conversation state in public/conversation.js (no DOM there), wiring in public/app.js, markup in public/index.html.',
+      `The change in ${APP} (only under: ${write.join(', ')}), and unit tests for any logic you add in ${APP}/tests/unit/ (node:test; .test.js for server code, .test.mjs for browser modules). Name the acceptance criterion a test covers in its title, for example "AC3: ...".`,
+      'Keep to the existing structure: the desk\'s rules in src/ (no HTTP, no page), the API in server.js, wiring in public/app.js, markup in public/index.html, styles in public/styles.css.',
       failures,
       answersBlock(run),
       questionRules(run, 'build'),
     ];
-    full = [...knowledge, ...app, `${R}/requirements.md`, `${R}/test-cases.md`, '.kiro/aidlc-common/stages/construction/code-generation.md'];
+    full = [...knowledge, ...app, `${R}/requirements.md`, `${R}/test-cases.md`, '.claude/aidlc-common/stages/construction/code-generation.md'];
   } else if (stageId === 'test-finish') {
     const specs = (run.generatedSpecs || []).filter((f) => c.exists(f));
-    read = [`${R}/test-cases.md`, ...specs, `${APP}/tests/e2e/pages/assistant.page.js`, 'knowledge/testing-standards.md', `${APP}/public/index.html`];
+    read = [`${R}/test-cases.md`, ...specs, `${APP}/tests/e2e/pages/desk.page.js`, 'knowledge/testing-standards.md', `${APP}/public/index.html`];
     write = [`${APP}/tests/e2e/`];
     const failures = extra.failures ? ['## The end-to-end run failed last time: fix exactly these', ...extra.failures.map((f) => `- ${f}`)].join('\n') : '';
     body = [
@@ -142,15 +136,15 @@ function build(run, stageId, active, extra = {}) {
       answersBlock(run),
       questionRules(run, 'test-finish'),
     ];
-    full = [...knowledge, ...app, `${R}/test-cases.md`, '.kiro/aidlc-common/stages/construction/build-and-test.md'];
+    full = [...knowledge, ...app, `${R}/test-cases.md`, '.claude/aidlc-common/stages/construction/build-and-test.md'];
   } else if (stageId === 'review') {
-    read = [`${R}/requirements.md`, `${R}/diff.patch`, `${R}/test-results.md`, 'knowledge/pr-guidelines.md'];
+    read = [`${R}/requirements.md`, `${R}/diff.patch`, `${R}/test-results.md`, `${R}/code-impact.md`, 'knowledge/pr-guidelines.md'];
     write = [`${R}/review-notes.md`, `${R}/pr-description.md`, `${R}/pr-comment.md`];
     body = [
       '## Write (three files, plain human language, as a careful senior engineer would write them)',
-      `1. \`${R}/review-notes.md\`: check the diff against each acceptance criterion; list anything missing or risky. If you find a real defect, say so plainly at the top.`,
+      `1. \`${R}/review-notes.md\`: check the diff against each acceptance criterion and against code-impact.md (what else depends on the changed functions, and which changed functions no test names); list anything missing or risky. If you find a real defect, say so plainly at the top.`,
       `2. \`${R}/pr-description.md\`: the pull request description, following knowledge/pr-guidelines.md (Summary, What changed, How I tested, Notes for the reviewer). No marketing words, no emoji, no repetition of the evidence table (the harness adds that).`,
-      `3. \`${R}/pr-comment.md\`: a short comment (3 to 6 sentences) for the reviewer who opens the pull request after it is approved in Kiro: what this change does for the user, what to look at first, and anything you would double-check by hand. Write it the way a teammate would, first person.`,
+      `3. \`${R}/pr-comment.md\`: a short comment (3 to 6 sentences) for the reviewer who opens the pull request after it is approved: what this change does for the user, what to look at first, and anything you would double-check by hand. Write it the way a teammate would, first person.`,
       answersBlock(run),
     ];
     full = [...knowledge, ...app, ...walk(R, () => true)];
@@ -163,7 +157,7 @@ function build(run, stageId, active, extra = {}) {
   const plugged = extensions.briefLines(stageId);
   if (plugged.length) body.push(['## Added by client plugins', ...plugged.map((l) => `- ${l}`)].join('\n'));
   const brief = [header(run, st, active), '', '## Read (only these; they are enough)', ...read.map((f) => `- ${f}`), '', ...body.filter(Boolean).flatMap((b) => [b, '']), FOOTER].join('\n');
-  return { brief, read, write, full: [...new Set(full)].filter((f) => c.exists(f)), steering: steeringFiles(), agentPrompt: `.kiro/agents/${active.agent}.md` };
+  return { brief, read, write, full: [...new Set(full)].filter((f) => c.exists(f)), agentPrompt: `.claude/agents/${active.agent}.md` };
 }
 
-module.exports = { build, steeringFiles, walk, APP };
+module.exports = { build, walk, APP };

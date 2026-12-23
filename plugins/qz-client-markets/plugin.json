@@ -1,0 +1,22 @@
+{
+  "name": "qz-client-markets",
+  "version": "1.0.0",
+  "description": "Example of a client's own rules: a markets desk. Dates come from the desk's clock, and every review says how the controls hold.",
+  "overlay": {
+    "codePolicy": [
+      {
+        "id": "MKT-DESK-CLOCK",
+        "match": "new Date\\(\\s*\\)|Date\\.now\\(\\)",
+        "message": "Dates come from the desk's clock and its market calendar, never from the computer's clock."
+      }
+    ],
+    "reviewSections": [
+      "Controls"
+    ],
+    "briefs": {
+      "design": "Markets desk: say which rule stops each wrong instruction, and what is written to the activity log.",
+      "build": "Markets desk: every instruction that changes a loan is written to its activity log. Dates come from the desk's clock and src/calendar.js.",
+      "review": "Markets desk: review-notes.md needs a \"## Controls\" section: what can be instructed, what is refused and with which message, and what the activity log keeps."
+    }
+  }
+}
